@@ -54,11 +54,17 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path $installed $name))) { throw "Missing $name" }
           }
           $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'GeckoCursor'
+          Get-ChildItem -LiteralPath $menu | Select-Object Name, Length
           $shell = New-Object -ComObject WScript.Shell
           foreach ($name in @('Gecko Cursor 伴随模式','恢复系统鼠标')) {
-            $link = $shell.CreateShortcut((Join-Path $menu "$name.lnk"))
+            # WScript's shortcut reader can lose Unicode paths on English runners.
+            $source = Join-Path $menu "$name.lnk"
+            $testLink = Join-Path $env:RUNNER_TEMP 'shortcut.lnk'
+            Copy-Item -LiteralPath $source -Destination $testLink -Force
+            $link = $shell.CreateShortcut($testLink)
             $arg = if ($name -eq '恢复系统鼠标') { '--restore-cursor' } else { '--follow' }
-            if ($link.Arguments -ne $arg) { throw "Bad shortcut $name" }
+            Write-Output "$name -> $($link.TargetPath) $($link.Arguments)"
+            if ($link.Arguments -ne $arg -or $link.TargetPath -ne "$installed\GeckoCursor.exe") { throw "Bad shortcut $name" }
           }
           Get-FileHash -Path downloads/*.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,7 +75,7 @@ jobs:
           retention-days: 7
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
