@@ -1,7 +1,19 @@
 name: Build desktop downloads
 
 # Package a chosen ref. Publishing stays a separate, explicit release step.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Packages to build
+        type: choice
+        options: [all, windows, macos]
+        default: all
+      macos_runner:
+        description: Mac build host (both hosts produce a universal DMG)
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -12,6 +24,7 @@ defaults:
 
 jobs:
   windows:
+    if: inputs.platform != 'macos'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -75,7 +88,8 @@ jobs:
           retention-days: 7
 
   macos:
-    runs-on: macos-latest
+    if: inputs.platform != 'windows'
+    runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 35
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
