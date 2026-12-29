@@ -512,7 +512,7 @@ export class GeckoMotionRig {
 }
 
 /**
- * Stateless convenience entry point (used by Sprite Sheet baker and deterministic unit tests).
+ * Stateless convenience entry point (for still captures and deterministic tests).
  * When a persistent `GeckoMotionRig` is supplied, full 240Hz spring inertia & tail whip engage.
  */
 export function solveGeckoPose(input: GeckoPoseInput, rig?: GeckoMotionRig): GeckoPose {

@@ -44,7 +44,14 @@
 
 直接点上面的链接下载。`Source code` 和 `Code → Download ZIP` 是源码，玩的时候用不到。如果小红书内打不开，可以复制链接到系统浏览器。
 
-**想保留原来的鼠标箭头？** Windows 安装版从开始菜单选「Gecko Cursor 伴随模式」。免安装版可在程序旁新建一个空的 `follow.txt`，再双击启动。普通模式下，守宫出现后常用指针会变成小圆点，按 `Ctrl + Shift + G` 随时切换。要退出，请右击托盘图标，选「退出并恢复系统鼠标」。
+**鼠标怎么切换？** 从 v0.3.1 起，右击 Windows 托盘里的守宫，最上面的两项可以直接选。打勾的是当前模式。也可以按 `Ctrl + Shift + G` 随时切换。
+
+| 模式 | 在电脑上看到什么 |
+| --- | --- |
+| 跟随模式（保留箭头） | 原来的箭头照常用，守宫追着它走。适合打字、办公。 |
+| 守宫光标（替换箭头） | 守宫的鼻尖对着点击位置，常用指针换成小圆点。 |
+
+切换只影响这次运行。普通启动使用「守宫光标」。想从启动就保留箭头，安装版从开始菜单选「Gecko Cursor 伴随模式」，免安装版在程序旁建一个空的 `follow.txt`。要退出，请右击托盘图标，选「退出并恢复系统鼠标」。
 
 **Mac** 保留原来的指针，支持 Apple 芯片和 Intel。桌面版没有开发者签名，Mac 版也未经 Apple 公证。如果系统拦截，请用[网页版](https://yhlorra.github.io/Gecko-Cursor/)，无需关闭安全防护。
 
@@ -69,7 +76,7 @@
 <details>
 <summary>为什么打开后暂时看不到守宫？</summary>
 
-桌面版需要支持 OpenGL 3.2 的显卡驱动。3D 画面准备好之前，窗口保持透明，系统指针不变。如果一直没出现，请看托盘提示，使用「隐藏 / 显示守宫」重试。
+桌面版需要支持 OpenGL 3.2 的显卡驱动。3D 画面准备好之前，窗口保持透明，系统指针不变。如果一直没出现，请看托盘提示，点「显示守宫」重试。
 
 网页需要 WebGL 2。加载时显示同一模型的 3D 静帧或「正在加载 3D…」。如果提示「3D 暂不可用」，点一下即可重试。两端都不会自动换成简化图形。
 
@@ -86,7 +93,7 @@
 
 Gecko Cursor 的灵感来自 [Cat Cursor](https://catcursor.org/)。我们喜欢它用白色贴纸边把小动物从桌面里衬出来，也喜欢它停下来抬头看人的样子。Gecko Cursor 把这些细节用在了豹纹守宫身上，保留了守宫的扁圆吻部、外展的小爪和粗尾巴。角色模型、花纹和动作由本项目独立实现。
 
-[桌面操作与自定义精灵图](gecko-cursor/README.md) · [版本记录与文件校验](https://github.com/YHlorra/Gecko-Cursor/releases) · [第三方许可](THIRD_PARTY_NOTICES.txt)
+[桌面操作与快捷键](gecko-cursor/README.md) · [版本记录与文件校验](https://github.com/YHlorra/Gecko-Cursor/releases) · [第三方许可](THIRD_PARTY_NOTICES.txt)
 
 <details>
 <summary>本地开发和测试</summary>

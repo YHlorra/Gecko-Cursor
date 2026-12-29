@@ -23,7 +23,7 @@ canvas.getContext = function(type,...args) {
 const ctx = CanvasRenderingContext2D.prototype;
 const paint = ctx.fill;
 ctx.fill = function(...args){
-  if (!timing.draws && this.canvas.dataset.testid==='gecko-canvas') timing.fallbackPaints++;
+  if (!timing.draws && this.canvas.closest('[data-render-mode], [data-testid=obs-overlay-stage]')) timing.fallbackPaints++;
   return paint.apply(this,args);
 };
 const glp = WebGL2RenderingContext.prototype;

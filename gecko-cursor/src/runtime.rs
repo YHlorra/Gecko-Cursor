@@ -38,9 +38,8 @@ pub struct Program {
 pub struct Frame {
     pub x: f64,
     pub y: f64,
+    #[cfg(test)]
     pub behavior: String,
-    pub elapsed: f32,
-    pub rotation: f32,
     pub opacity: f32,
     pub fps: u32,
     pub uniforms: Vec<f32>,
@@ -202,9 +201,8 @@ impl Pet {
             Ok(Frame {
                 x: f.get("x")?,
                 y: f.get("y")?,
+                #[cfg(test)]
                 behavior: f.get("behavior")?,
-                rotation: f.get("rotation")?,
-                elapsed: f.get("elapsed")?,
                 opacity: f.get("opacity")?,
                 fps: f.get("fps")?,
                 uniforms,

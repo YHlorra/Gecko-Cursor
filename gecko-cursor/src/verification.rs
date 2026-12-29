@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::time::Instant;
 #[cfg(windows)]
 use tiny_skia::{PixmapPaint, Transform};
@@ -309,8 +311,9 @@ fn validates_tray_art() {
         include_bytes!("../brand/eye.png"),
         include_bytes!("../brand/sticker.png"),
     ] {
-        let image = image::load_from_memory(bytes).unwrap();
-        assert_eq!((image.width(), image.height()), (16, 16));
+        let (rgba, width, height) = tray::decode_icon(bytes).unwrap();
+        assert_eq!((width, height), (16, 16));
+        assert_eq!(rgba.len(), 16 * 16 * 4);
     }
 }
 

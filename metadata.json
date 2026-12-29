@@ -1,6 +1,6 @@
 {
   "name": "Gecko Cursor",
-  "description": "极致轻量的 Rust 桌面光标小宠物：暖黄色蜜橘胡萝卜尾豹纹守宫，支持点击穿透、S型爬行、丰富交互动作、静止节能休眠与自定义精灵图替换。",
+  "description": "一只跟着指尖和鼠标走的 3D 豹纹守宫。可以选 8 种品系、摸摸、哄睡，也可以在电脑上切换跟随模式和守宫光标。",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

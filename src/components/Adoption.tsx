@@ -64,7 +64,6 @@ export function Adoption({pet, update, onOpen, paused, mini = false}: PetEditor 
         {scene.displayMode === 'preview' &&
           <img className="pet-preview" ref={scene.previewRef} src={idle} alt="" draggable={false}/>}
         <div className="animals" ref={scene.sdfMountRef}/>
-        <canvas className="expressions" ref={scene.canvas2dRef} data-testid="gecko-canvas"/>
         <span className="mood"><i/>{label}</span>
       </div>
       {scene.displayMode === 'loading' && <span className="gecko-wait" role="status">正在加载 3D…</span>}

@@ -89,8 +89,7 @@ export function createRuntime() {
       const centerX = w / 2 + x - Math.round(x), centerY = h / 2 + y - Math.round(y);
       const uniforms = scene.prepare(pose, brain.behavior, getMorphById(pet.morphId), pet.seed,
         brain.totalTime, style, 1, w, h, centerX, centerY, diameter / 92);
-      return {x: brain.petX, y: brain.petY, behavior: brain.behavior, elapsed: brain.stateElapsed,
-        rotation: pose.globalRotation, opacity: brain.typingOpacity,
+      return {x: brain.petX, y: brain.petY, behavior: brain.behavior, opacity: brain.typingOpacity,
         fps: getTargetFps(brain.behavior, false), uniforms};
     },
   };

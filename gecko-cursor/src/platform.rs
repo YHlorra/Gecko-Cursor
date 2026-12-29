@@ -61,20 +61,22 @@ pub struct SystemCursorGuard {
 }
 
 impl SystemCursorGuard {
-    pub fn set_enabled(&mut self, enable: bool) {
+    pub fn set_enabled(&mut self, enable: bool) -> bool {
         if self.enabled == enable {
-            return;
+            return true;
         }
         if !enable {
             self.restore();
-            return;
+            return true;
         }
-        self.enabled = true;
         #[cfg(windows)]
         if !apply_windows_pinpoint_cursors() {
             // A partially installed scheme is worse than keeping the original pointer.
             restore_system_cursors_safe();
+            return false;
         }
+        self.enabled = true;
+        true
     }
     pub fn restore(&mut self) {
         self.enabled = false;
@@ -368,6 +370,56 @@ pub fn show_overlay(window: &Window) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Only on a disposable GitHub-hosted Windows runner. Changes the VM's system cursors."]
+    fn hosted_cursor_round_trip() {
+        use windows_sys::Win32::Graphics::Gdi::DeleteObject;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetIconInfo, LoadCursorW, ICONINFO, IDC_ARROW,
+        };
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("GECKO_TEST_DISPOSABLE_VM").as_deref(),
+            Ok("1")
+        );
+        fn hotspot() -> (u32, u32) {
+            // The shared cursor handle can stay the same when its contents change.
+            // GetIconInfo returns caller-owned copies of the bitmaps.
+            unsafe {
+                let arrow = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
+                assert!(!arrow.is_null());
+                let mut info: ICONINFO = std::mem::zeroed();
+                assert_ne!(GetIconInfo(arrow, &mut info), 0);
+                DeleteObject(info.hbmMask);
+                if !info.hbmColor.is_null() {
+                    DeleteObject(info.hbmColor);
+                }
+                (info.xHotspot, info.yHotspot)
+            }
+        }
+        let original = hotspot();
+        let mut guard = SystemCursorGuard::default();
+        assert!(guard.set_enabled(false));
+        assert_eq!(hotspot(), original);
+        assert!(
+            guard.set_enabled(true),
+            "Failed to apply system pointer set"
+        );
+        let replaced = hotspot();
+        guard.restore();
+        let restored = hotspot();
+        eprintln!("Windows cursor hotspots: {original:?} -> {replaced:?} -> {restored:?}");
+        assert_eq!(replaced, (16, 16));
+        assert_ne!(replaced, original);
+        assert_eq!(restored, original);
+        assert!(!REPLACED.load(Ordering::Acquire));
+    }
+
     #[test]
     fn handles_negative_screen_origins_and_retina_points() {
         let size = winit::dpi::PhysicalSize::new(192, 192);

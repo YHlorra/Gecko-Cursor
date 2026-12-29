@@ -41,6 +41,12 @@ jobs:
           cargo test --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked --release
+      - name: Verify Windows cursor replacement and restoration on this disposable VM
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          GECKO_TEST_DISPOSABLE_VM: '1'
+        run: cargo test --locked hosted_cursor_round_trip -- --ignored --nocapture
       - name: Package portable executable and per-user installer
         shell: pwsh
         run: |
@@ -49,10 +55,9 @@ jobs:
             choco install nsis --yes --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          New-Item -ItemType Directory -Path stage/sprites,downloads | Out-Null
+          New-Item -ItemType Directory -Path stage,downloads | Out-Null
           Copy-Item -LiteralPath target/release/gecko-cursor.exe -Destination stage/GeckoCursor.exe
           Copy-Item -LiteralPath target/release/gecko-cursor.exe -Destination downloads/GeckoCursor-Windows-Portable.exe
-          Copy-Item -LiteralPath sprites/gecko_sheet.example.json -Destination stage/sprites/
           Copy-Item -LiteralPath README.md,../THIRD_PARTY_NOTICES.txt,packaging/windows/installer.nsi,brand/GeckoCursor.ico -Destination stage/
           & $compiler /INPUTCHARSET UTF8 stage/installer.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -66,7 +71,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
           $desktop = (Get-FileHash -LiteralPath "$installed\GeckoCursor.exe").Hash
           if ($desktop -ne (Get-FileHash -LiteralPath stage/GeckoCursor.exe).Hash) { throw 'Installed executable mismatch' }
-          foreach ($name in @('Uninstall.exe','README.md','THIRD_PARTY_NOTICES.txt','sprites\gecko_sheet.example.json')) {
+          foreach ($name in @('Uninstall.exe','README.md','THIRD_PARTY_NOTICES.txt')) {
             if (!(Test-Path -LiteralPath (Join-Path $installed $name))) { throw "Missing $name" }
           }
           $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'GeckoCursor'
@@ -112,11 +117,10 @@ jobs:
       - name: Package and verify the universal app
         run: |
           app="dmg_root/Gecko Cursor.app/Contents"
-          mkdir -p "$app/MacOS/sprites" "$app/Resources"
+          mkdir -p "$app/MacOS" "$app/Resources"
           cp brand/GeckoCursor.icns ../THIRD_PARTY_NOTICES.txt "$app/Resources/"
           cp packaging/macos/Info.plist "$app/"
           plutil -lint "$app/Info.plist"
-          cp sprites/gecko_sheet.example.json "$app/MacOS/sprites/"
           lipo -create target/{aarch64,x86_64}-apple-darwin/release/gecko-cursor -output "$app/MacOS/GeckoCursor"
           chmod 755 "$app/MacOS/GeckoCursor"
           ln -s /Applications dmg_root/Applications

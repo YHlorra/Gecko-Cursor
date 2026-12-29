@@ -65,7 +65,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {outline:3px solid #3
 .scenery:after {content:"";position:absolute;top:0;bottom:0;left:0;right:0;pointer-events:none;
   border:1px solid #bd702228;box-shadow:inset 0 1px 2px #fff9;border-radius:inherit;}
 .scenery>* {pointer-events:none;}
-.dunes,.animals,.expressions {position:absolute;top:0;left:0;width:100%;height:100%;}
+.dunes,.animals {position:absolute;top:0;left:0;width:100%;height:100%;}
 .pet-preview {position:absolute;left:53%;top:54%;width:96%;max-width:480px;transform:translate(-50%,-50%);}
 .icon-button {border-radius:50%;width:40px;height:40px;color:#634736;background:#f7efe6;flex:none;}
 .icon-button:hover {background:#ffebcd;}

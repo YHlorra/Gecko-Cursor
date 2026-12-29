@@ -4,7 +4,6 @@ import { Brand } from './components/Brand';
 import { Modal } from './components/Modal';
 import { ShareExportModal, type ExportRequest } from './components/ShareExportModal';
 import { Embed } from './components/Embed';
-import type { CustomSpriteAsset } from './components/useGeckoStage';
 import { desktopAssets, repository, releasesUrl } from './data/desktopRelease';
 import { adoptionCode, buildShareQuery, getDefaultPetName, parseShareStateFromSearch,
   rollBlindboxGene, type GeckoShareState } from './gecko/morphs';
@@ -13,9 +12,8 @@ import { Download, ExternalLink, Monitor } from './ui/icons';
 import github from './ui/github.svg';
 
 const DesktopSandbox = lazy(() => import('./components/DesktopSandbox').then(m => ({default:m.DesktopSandbox})));
-const SpriteSheetStudio = lazy(() => import('./components/SpriteSheetStudio').then(m => ({default:m.SpriteSheetStudio})));
 const assets = desktopAssets(import.meta.env.VITE_RELEASE_ASSETS);
-type Page = 'adopt' | 'demo' | 'sprites';
+type Page = 'adopt' | 'demo';
 
 function DesktopInfo({pet, close}: {pet: GeckoShareState; close: () => void}) {
   return <Modal title="Gecko Cursor 桌面版" onClose={close}>
@@ -27,7 +25,7 @@ function DesktopInfo({pet, close}: {pet: GeckoShareState; close: () => void}) {
             <Download size={16}/>{asset.label}
           </a>)}
       </div>}
-      <p><strong>Windows</strong> 免安装版双击就能用。常用指针会变成小圆点，按 <kbd>Ctrl + Shift + G</kbd> 切回系统箭头。也可以用 <code>--follow</code> 启动。右击托盘里的守宫可退出。</p>
+      <p><strong>Windows</strong> 双击启动，右击托盘里的守宫。选「跟随模式」保留原箭头，选「守宫光标」用鼻尖旁的小圆点定位。按 <kbd>Ctrl + Shift + G</kbd> 也能切换。想从启动时就保留箭头，可以用 <code>--follow</code>。</p>
       {assets.some(asset => asset.key === 'mac') &&
         <p><strong>Mac</strong> 需 macOS 12 或以上。打开 DMG，把应用拖入「应用程序」。版本未经 Apple 公证，如遇系统拦截，请继续使用网页版。</p>}
       <div className="desktop-code">
@@ -47,8 +45,6 @@ export default function App() {
   const [desktop, showDesktop] = useState(false);
   const [request, share] = useState<ExportRequest | null>(null);
   const [visible, setVisible] = useState(true);
-  const [spriteMode, setSpriteMode] = useState(false);
-  const [sprite, setSprite] = useState<CustomSpriteAsset | null>(null);
   const update = (patch: Partial<GeckoShareState>) => setPet(prev => ({...prev,...patch}));
   useEffect(() => {
     if (pet.obsMode) return;
@@ -60,8 +56,7 @@ export default function App() {
   const demo = <DesktopSandbox
     petSize={pet.petSize} onChangeSize={petSize => update({petSize})}
     petVisible={visible} onToggleVisible={() => setVisible(v => !v)}
-    useSpriteSheet={spriteMode} onToggleSpriteMode={() => setSpriteMode(v => !v)}
-    customSprite={sprite} morphId={pet.morphId} petName={pet.petName} geneSeed={pet.seed}
+    morphId={pet.morphId} petName={pet.petName} geneSeed={pet.seed}
     onChangeMorph={morphId => update({morphId, petName: !pet.petName.trim() ||
       pet.petName === getDefaultPetName(pet.morphId) ? getDefaultPetName(morphId) : pet.petName})}
     onChangePetName={petName => update({petName})}
@@ -74,7 +69,7 @@ export default function App() {
     <header className="site-header">
       <button className="home-link" onClick={() => setPage('adopt')}><Brand/></button>
       <nav aria-label="主导航">
-        {([['adopt','领养守宫'], ['demo','桌面试玩'], ['sprites','精灵工坊']] as const).map(([key, label]) =>
+        {([['adopt','领养守宫'], ['demo','桌面试玩']] as const).map(([key, label]) =>
           <button key={key} aria-current={page === key ? 'page' : undefined}
                   onClick={() => setPage(key)}>{label}</button>)}
       </nav>
@@ -89,9 +84,6 @@ export default function App() {
       <Suspense fallback={<p className="caption">正在打开…</p>}>
         {page === 'adopt' && <Adoption pet={pet} update={update} onOpen={share} paused={!!request || desktop}/>}
         {page === 'demo' && demo}
-        {page === 'sprites' && <SpriteSheetStudio customSprite={sprite} morphId={pet.morphId} geneSeed={pet.seed}
-          onLoadCustomSprite={asset => {setSprite(asset);setSpriteMode(!!asset);}}
-          onJumpToSandbox={() => setPage('demo')}/>}
       </Suspense>
     </main>
     {request && <ShareExportModal request={request} pet={pet} host={webHost} onClose={() => share(null)}

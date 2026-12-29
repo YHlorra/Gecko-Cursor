@@ -225,7 +225,7 @@ export class GeckoSdfEngine {
     const drawY = petY * (1 - this.closeupBlend) + this.stageHeight * 0.51 * this.closeupBlend;
     const baseScale = (sizePx / 92) * (1 + this.closeupBlend * 1.32);
 
-    const q = RENDER_PERF_PARAMS.localSpriteQuantizePx;
+    const q = RENDER_PERF_PARAMS.localCanvasQuantizePx;
     const rawBox = Math.ceil((RENDER_PERF_PARAMS.scaleToBoxFactor * baseScale) / q) * q;
     const boxCss = clamp(
       rawBox,
@@ -246,7 +246,7 @@ export class GeckoSdfEngine {
     const topCss = Math.round(drawY - boxCss * 0.5);
     this.canvas.style.transform = `translate3d(${leftCss}px, ${topCss}px, 0)`;
 
-    // Preserve exact subpixel pet center inside the local sprite box!
+    // Preserve exact subpixel pet center inside the local WebGL canvas!
     const centerPxX = (drawX - leftCss) * this.dpr;
     const centerPxY = (drawY - topCss) * this.dpr;
 

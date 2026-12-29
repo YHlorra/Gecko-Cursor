@@ -25,7 +25,7 @@ FunctionEnd
 !define MUI_UNICON "GeckoCursor.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\GeckoCursor.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动 Gecko Cursor（替换鼠标光标）"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 Gecko Cursor（可在托盘切换鼠标模式）"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -43,8 +43,6 @@ Section "Main"
   File "GeckoCursor.exe"
   File "README.md"
   File "THIRD_PARTY_NOTICES.txt"
-  SetOutPath "$INSTDIR\sprites"
-  File "sprites\gecko_sheet.example.json"
 
   CreateDirectory "$SMPROGRAMS\GeckoCursor"
   CreateShortcut "$SMPROGRAMS\GeckoCursor\Gecko Cursor.lnk" "$INSTDIR\GeckoCursor.exe"
@@ -66,7 +64,5 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\Uninstall.exe"
-  Delete "$INSTDIR\sprites\gecko_sheet.example.json"
-  RMDir "$INSTDIR\sprites"
   RMDir "$INSTDIR"
 SectionEnd

@@ -44,7 +44,7 @@ export const RIM_STYLE_PRESETS: Readonly<
 } as const;
 
 export const RENDER_PERF_PARAMS = {
-  localSpriteQuantizePx: 16,
+  localCanvasQuantizePx: 16,
   minBoxCss: 160,
   maxBoxCss: 480,
   scaleToBoxFactor: 142,

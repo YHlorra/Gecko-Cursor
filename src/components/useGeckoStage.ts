@@ -19,19 +19,9 @@ import {
   type GeckoMorph,
   type MorphId,
 } from '../gecko/morphs';
-import {
-  drawSpriteSheetFrame,
-  type SpriteSheetManifest,
-} from '../gecko/spriteSheet';
 import { capturePose } from '../gecko/cardExporter';
 
-export interface CustomSpriteAsset {
-  image: HTMLImageElement;
-  manifest: SpriteSheetManifest;
-  fileName: string;
-}
-
-type RenderState = 'loading' | 'sdf' | 'unavailable' | 'sprite';
+type RenderState = 'loading' | 'sdf' | 'unavailable';
 
 function habitatSize(width: number, height: number) {
   return Math.min(408, width * .82, height * 1.05);
@@ -43,21 +33,17 @@ export interface StageOptions {
   morphId: MorphId;
   petName: string;
   geneSeed: number;
-  useSpriteSheet?: boolean;
-  customSprite?: CustomSpriteAsset | null;
   obsMode?: boolean;
   habitat?: boolean;
   paused?: boolean;
 }
 
 export function useGeckoStage({
-  petSize, petVisible, morphId, petName, geneSeed, useSpriteSheet = false,
-  customSprite = null, obsMode = false, habitat = false, paused = false,
+  petSize, petVisible, morphId, petName, geneSeed,
+  obsMode = false, habitat = false, paused = false,
 }: StageOptions) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const stageSizeRef = useRef<{ width: number; height: number }>({ width: 820, height: 540 });
-  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
-  const canvas2dDirtyRef = useRef<boolean>(false);
   const hotspotElRef = useRef<HTMLDivElement | null>(null);
   const sdfMountRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLImageElement | null>(null);
@@ -92,8 +78,6 @@ export function useGeckoStage({
   const propsRef = useRef({
     petSize,
     petVisible,
-    useSpriteSheet,
-    customSprite,
     rimStyle,
     cursorMode,
     closeupMode,
@@ -104,8 +88,6 @@ export function useGeckoStage({
   propsRef.current = {
     petSize,
     petVisible,
-    useSpriteSheet,
-    customSprite,
     rimStyle,
     cursorMode,
     closeupMode,
@@ -119,7 +101,7 @@ export function useGeckoStage({
     soundRef.current.setEnabled(soundEnabled);
   }, [soundEnabled]);
 
-  // Global keyboard shortcuts: Shift+G toggles Cursor=Gecko mode, typing drives Bongo-Cat paw taps!
+  // Match the desktop shortcut and update typing reactions.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (propsRef.current.paused || !propsRef.current.petVisible) return;
@@ -143,7 +125,7 @@ export function useGeckoStage({
   useEffect(() => {
     wake.current();
   }, [petVisible, petSize, rimStyle, closeupMode, cursorMode,
-      morphId, geneSeed, customSprite, useSpriteSheet, paused]);
+      morphId, geneSeed, paused]);
 
   // The demo, mobile adoption view and OBS overlay share one animation loop.
   useEffect(() => {
@@ -218,8 +200,7 @@ export function useGeckoStage({
       }, 5000);
     };
     const canStart3d = () => !disposed && !document.hidden && propsRef.current.petVisible &&
-      !propsRef.current.paused &&
-      !(propsRef.current.useSpriteSheet && propsRef.current.customSprite);
+      !propsRef.current.paused;
     const init3d = async () => {
       if (!mountEl || !canStart3d()) return;
       attempted3d = true;
@@ -286,8 +267,6 @@ export function useGeckoStage({
       const {
         petSize: requestedSize,
         petVisible: visible,
-        useSpriteSheet: spriteOn,
-        customSprite: sprite,
         rimStyle: rim,
         cursorMode: cMode,
         closeupMode: closeup,
@@ -299,24 +278,20 @@ export function useGeckoStage({
       const brain = brainRef.current;
       const rig = rigRef.current;
       const stage = stageRef.current;
-      const canvas2d = canvas2dRef.current;
-      if (!stage || !canvas2d) {
+      if (!stage) {
         scheduleNext(false, 16);
         return;
       }
 
       const { width: stageW, height: stageH } = stageSizeRef.current;
       const size = habitat ? habitatSize(stageW, stageH) : requestedSize;
+      const snap = brain.cursorMode !== cMode || brain.petSizePx !== size;
       brain.cursorMode = cMode;
       brain.petSizePx = size;
+      if (snap) brain.snapToCursorHotspot();
 
       const targetFps = getTargetFps(brain.behavior, !visible);
       if (targetFps === 0) {
-        if (canvas2dDirtyRef.current) {
-          const ctx2d = canvas2d.getContext('2d');
-          if (ctx2d) ctx2d.clearRect(0, 0, canvas2d.width, canvas2d.height);
-          canvas2dDirtyRef.current = false;
-        }
         if (drewSdf) engine?.clear();
         drewSdf = false;
         if (hotspotElRef.current) hotspotElRef.current.style.opacity = '0';
@@ -334,20 +309,11 @@ export function useGeckoStage({
       }
       // While the shader links, keep the original 3D still or the loading label.
       // Gesture events are retained by the brain until the first actual frame.
-      const wantSdf = !(spriteOn && sprite);
-      if (wantSdf && !engine?.ready) {
-        if (canvas2dDirtyRef.current) {
-          canvas2d.getContext('2d')?.clearRect(0, 0, canvas2d.width, canvas2d.height);
-          canvas2dDirtyRef.current = false;
-        }
-        return;
-      }
+      if (!engine?.ready) return;
       const minFrameMs = 1000 / targetFps;
-      if (!wantSdf || !engine?.isSoftwareGl) {
-        if (nowMs - lastRenderMs < minFrameMs * 0.92) {
-          scheduleNext(false, 0);
-          return;
-        }
+      if (!engine.isSoftwareGl && nowMs - lastRenderMs < minFrameMs * 0.92) {
+        scheduleNext(false, 0);
+        return;
       }
 
       const frameStartMs = performance.now();
@@ -383,7 +349,7 @@ export function useGeckoStage({
       const liveOpacity = closeup && !isObs ? 1.0 : brain.typingOpacity;
       stage.dataset.typingOpacity = liveOpacity.toFixed(2);
 
-      // Update lightweight GPU-composited precision hotspot dot (ZERO 2D canvas bandwidth!)
+      // The precision dot is separate from the 3D surface.
       const hotspotCfg = shouldShowPrecisionHotspot(
         cMode === 'cursor' && !closeup && pointerInsideRef.current,
         brain.cursorIntent,
@@ -410,61 +376,27 @@ export function useGeckoStage({
         }
       }
 
-      if (wantSdf && engine) {
-        engine.resize(stageW, stageH);
-        engine.renderFrame(
-          pose,
-          brain.behavior,
-          morph,
-          seed,
-          brain.totalTime,
-          brain.petX,
-          brain.petY,
-          size,
-          closeup && !isObs,
-          dtSec,
-          false,
-          liveOpacity,
-          rim,
-        );
-        if (!drewSdf) setDisplayMode('sdf');
-        drewSdf = true;
+      engine.resize(stageW, stageH);
+      engine.renderFrame(
+        pose,
+        brain.behavior,
+        morph,
+        seed,
+        brain.totalTime,
+        brain.petX,
+        brain.petY,
+        size,
+        closeup && !isObs,
+        dtSec,
+        false,
+        liveOpacity,
+        rim,
+      );
+      if (!drewSdf) setDisplayMode('sdf');
+      drewSdf = true;
 
-        if (canvas2dDirtyRef.current) {
-          canvas2d.getContext('2d')?.clearRect(0, 0, canvas2d.width, canvas2d.height);
-          canvas2dDirtyRef.current = false;
-        }
-        stage.dataset.frameMs = (performance.now() - frameStartMs).toFixed(2);
-        scheduleNext(engine.isSoftwareGl, minFrameMs);
-      } else {
-        if (drewSdf) engine?.clear();
-        if (drewSdf || !canvas2dDirtyRef.current) setDisplayMode('sprite');
-        drewSdf = false;
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-        const targetW = Math.max(1, Math.round(stageW * dpr));
-        const targetH = Math.max(1, Math.round(stageH * dpr));
-        if (canvas2d.width !== targetW || canvas2d.height !== targetH) {
-          canvas2d.width = targetW;
-          canvas2d.height = targetH;
-        }
-        const ctx2d = canvas2d.getContext('2d');
-        if (ctx2d) {
-          ctx2d.save();
-          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx2d.clearRect(0, 0, stageW, stageH);
-          ctx2d.globalAlpha = liveOpacity;
-
-          if (spriteOn && sprite) {
-            drawSpriteSheetFrame(ctx2d, sprite.image, sprite.manifest, brain.behavior,
-              brain.stateElapsed, pose.globalRotation, brain.petX, brain.petY, size);
-          }
-          ctx2d.restore();
-          canvas2dDirtyRef.current = true;
-        }
-
-        stage.dataset.frameMs = (performance.now() - frameStartMs).toFixed(2);
-        scheduleNext(false, minFrameMs);
-      }
+      stage.dataset.frameMs = (performance.now() - frameStartMs).toFixed(2);
+      scheduleNext(engine.isSoftwareGl, minFrameMs);
     };
 
     wake.current = () => {
@@ -678,7 +610,7 @@ export function useGeckoStage({
     });
   };
   return {
-    stageRef, sdfMountRef, canvas2dRef, hotspotElRef, soundEnabled, setSoundEnabled,
+    stageRef, sdfMountRef, hotspotElRef, soundEnabled, setSoundEnabled,
     retry3d, rimStyle, setRimStyle, setCursorMode,
     cursorMode, closeupMode, setCloseupMode, activeBehavior, activeMorph, handleQuickTrigger,
     handlePointerMove, handlePointerDown, handlePointerUp, handlePointerLeave, handleWheel,

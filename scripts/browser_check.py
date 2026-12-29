@@ -42,7 +42,7 @@ wrap(glp,'drawArrays',function(fn,args){st.drawn++;return fn.apply(this,args)});
 wrap(glp,'getUniformLocation',function(fn,args){const value=fn.apply(this,args);if(value)value._n=args[1];return value});
 for (const name of ['fill','stroke','drawImage','fillRect']) {
   wrap(CanvasRenderingContext2D.prototype,name,function(fn,args){
-    if(this.canvas.dataset.testid==='gecko-canvas') st.petVectorPaints = (st.petVectorPaints||0)+1;
+    if(this.canvas.closest('[data-render-mode], [data-testid=obs-overlay-stage]')) st.petVectorPaints = (st.petVectorPaints||0)+1;
     return fn.apply(this,args);
   });
 }
@@ -254,19 +254,51 @@ def check_opening(browser):
     page.close()
     print('cold preview, early gesture, morph, export, 3D handoff passed')
 
+def built_in_only(page):
+    assert page.locator('nav[aria-label=主导航] button').all_inner_texts() == ['领养守宫', '桌面试玩']
+    assert page.locator('input[type=file]').count() == 0
+    assert not page.locator('canvas:not([data-testid=gecko-sdf-canvas])').count()
+
 def demo(page):
+    built_in_only(page)
     exact(page,'桌面试玩').click()
     page.wait_for_selector('[data-testid=desktop-stage]')
     tray = exact(page,'打开托盘菜单').locator('img')
     assert tray.get_attribute('src') == page.locator('.brand img').get_attribute('src')
     page.wait_for_function("probe.frames.length>5")
     page.wait_for_timeout(300)
+    show(page,'[data-testid=desktop-stage]','sdf')
+    built_in_only(page)
+    stage=page.get_by_test_id('desktop-stage')
+    def check_mode(mode):
+        page.wait_for_function("m=>document.querySelector('[data-testid=desktop-stage]').dataset.cursorMode===m",arg=mode)
+        assert stage.get_attribute('data-render-mode')=='sdf'
+        assert stage.evaluate("(s)=>getComputedStyle(s).cursor==='none'") == (mode=='cursor')
+        for title,key in [('跟随模式','follow'),('守宫光标','cursor')]:
+            assert exact(page,title).get_attribute('aria-pressed') == str(mode==key).lower()
+    check_mode('cursor')
+    exact(page,'跟随模式').click()
+    check_mode('follow')
+    exact(page,'打开托盘菜单').click()
+    keep=page.get_by_role('menuitemradio',name='跟随模式（保留箭头）')
+    replace=page.get_by_role('menuitemradio',name='守宫光标（替换箭头）')
+    assert keep.is_checked() and not replace.is_checked()
+    shot(page,'demo-modes')
+    replace.click()
+    check_mode('cursor')
+    exact(page,'打开托盘菜单').click()
+    assert not keep.is_checked() and replace.is_checked()
+    keep.click()
+    check_mode('follow')
+    exact(page,'守宫光标').click()
+    check_mode('cursor')
     shot(page,'demo')
     exact(page,'精准点选 01').click()
     page.get_by_placeholder('打字试试...').press_sequentially('hello')
     page.keyboard.press('Control+Shift+g')
-    page.wait_for_function("""document.querySelector('[data-testid=desktop-stage]').dataset.cursorMode==='follow'""")
+    check_mode('follow')
     page.keyboard.press('Control+Shift+g')
+    check_mode('cursor')
     assert not exact(page,'2D').count()
     assert not page.evaluate('probe.petVectorPaints || 0')
     show(page,'[data-testid=desktop-stage]','sdf')
@@ -290,25 +322,16 @@ def demo(page):
     assert start[:4]==end[:4]
     menu('显示守宫')
     assert measure()[2]>end[2]
-    exact(page,'精灵工坊').click()
-    sheet = page.get_by_test_id('sprite-sheet-canvas')
-    sheet.wait_for()
-    assert sheet.get_attribute('data-ready')=='true'
-    assert sheet.evaluate("""canvas => {
-      const ctx = canvas.getContext('2d');
-      if (ctx.isContextLost?.() || canvas.width !== 768 || canvas.height !== 1408) return false;
-      for (let y = 0; y < canvas.height; y += 128) {
-        const data = ctx.getImageData(8, y + 8, 112, 112).data;
-        let solid = 0;
-        for (let i = 3; i < data.length; i += 4) if (data[i] > 200) solid++;
-        if (solid < 350) return false;
-      }
-      return true;
-    }"""), 'Blank sprite row or lost 2D context'
-    shot(page,'sprites')
-    page.set_viewport_size({'width':375,'height':740})
-    shot(page,'sprites-small')
-    assert page.evaluate('document.body.scrollWidth<=innerWidth'), 'sprites overflow'
+    for width in (320,375,390):
+        page.set_viewport_size({'width':width,'height':740})
+        assert page.evaluate('document.body.scrollWidth<=innerWidth'), 'mobile demo overflow'
+        exact(page,'打开托盘菜单').click()
+        assert keep.is_visible() and replace.is_visible()
+        if width==375:
+            shot(page,'demo-small')
+        keep.click()
+        check_mode('follow')
+    print('built-in 3D only, toolbar, tray selection and shortcut passed',flush=True)
 
 def touch(page):
     stage=page.get_by_test_id('pet-stage')
@@ -394,6 +417,7 @@ with sync_playwright() as pw:
         assert page.locator('.repo-link').get_attribute('href')=='https://github.com/YHlorra/Gecko-Cursor'
         shot(page,'web-initial')
         show(page,'[data-testid=pet-stage]','sdf')
+        assert not page.locator('input[type=file],canvas:not([data-testid=gecko-sdf-canvas])').count()
         page.wait_for_timeout(300)
         shot(page,'desktop')
         print('desktop',during(page),flush=True)
@@ -420,6 +444,7 @@ with sync_playwright() as pw:
 
         page=open_page(browser,390,844,mini=True,bridge=True)
         show(page,'[data-testid=pet-stage]','sdf')
+        assert not page.locator('input[type=file],canvas:not([data-testid=gecko-sdf-canvas])').count()
         page.wait_for_timeout(300)
         shot(page,'mini')
         print('mini',during(page),flush=True)
@@ -499,8 +524,8 @@ with sync_playwright() as pw:
             local.keyboard.press('Escape')
             exact(local,'桌面试玩').click()
             local.get_by_test_id('desktop-stage').wait_for()
-            exact(local,'精灵工坊').click()
-            local.get_by_test_id('sprite-sheet-canvas').wait_for()
+            show(local,'[data-testid=desktop-stage]','sdf')
+            built_in_only(local)
             local.close()
             print('portable HTML and embedded artwork passed')
     finally:

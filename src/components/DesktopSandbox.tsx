@@ -12,7 +12,6 @@ import {
   Loader2,
   MousePointer2,
   Share2,
-  Sparkles,
   Sticker,
   Volume2,
   VolumeX,
@@ -21,8 +20,7 @@ import { BEHAVIOR_CATALOG, getTargetFps, type GeckoBehavior } from '../gecko/sta
 import { GECKO_MORPHS, type MorphId } from '../gecko/morphs';
 import { HOTSPOT_CURSOR_PARAMS } from '../gecko/geckoParams';
 import type { Capture } from '../gecko/cardExporter';
-import { useGeckoStage, type CustomSpriteAsset } from './useGeckoStage';
-export type { CustomSpriteAsset } from './useGeckoStage';
+import { useGeckoStage } from './useGeckoStage';
 import type { ShareModalMode } from './ShareExportModal';
 import { BrandMark } from './Brand';
 
@@ -31,9 +29,6 @@ interface DesktopSandboxProps {
   onChangeSize: (size: number) => void;
   petVisible: boolean;
   onToggleVisible: () => void;
-  useSpriteSheet: boolean;
-  onToggleSpriteMode: () => void;
-  customSprite: CustomSpriteAsset | null;
   morphId: MorphId;
   onChangeMorph: (id: MorphId) => void;
   petName: string;
@@ -44,6 +39,11 @@ interface DesktopSandboxProps {
   paused?: boolean;
   onOpenShare: (mode: ShareModalMode, capture: Capture) => void;
 }
+
+const CURSOR_MODES = [
+  {id: 'follow', title: '跟随模式', detail: '保留箭头'},
+  {id: 'cursor', title: '守宫光标', detail: '替换箭头'},
+] as const;
 
 const DEMO_TASKS = [
   '精准点选 01',
@@ -74,9 +74,6 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   onChangeSize,
   petVisible,
   onToggleVisible,
-  useSpriteSheet,
-  onToggleSpriteMode,
-  customSprite,
   morphId,
   onChangeMorph,
   petName,
@@ -93,12 +90,12 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   const [clickThroughCount, setClickThroughCount] = useState(0);
   const [memoText, setMemoText] = useState('');
   const {
-    stageRef, sdfMountRef, canvas2dRef, hotspotElRef, soundEnabled, setSoundEnabled,
+    stageRef, sdfMountRef, hotspotElRef, soundEnabled, setSoundEnabled,
     displayMode, retry3d, rimStyle, setRimStyle, setCursorMode,
     cursorMode, closeupMode, setCloseupMode, activeBehavior, activeMorph, handleQuickTrigger,
     handlePointerMove, handlePointerDown, handlePointerUp, handlePointerLeave, handleWheel,
     startDrag, dragChipOffset, scrollOffset, capture, ready3d
-  } = useGeckoStage({ petSize, petVisible, useSpriteSheet, customSprite,
+  } = useGeckoStage({ petSize, petVisible,
     morphId, petName, geneSeed, obsMode, paused });
   const handleOpenExport = (mode: ShareModalMode) => onOpenShare(mode, capture());
 
@@ -109,11 +106,9 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
 
   const currentFps = getTargetFps(activeBehavior, !petVisible);
   const meta = BEHAVIOR_CATALOG[activeBehavior];
-  const isShowingSprite = useSpriteSheet && customSprite !== null;
-  const effectiveRenderMode = isShowingSprite ? 'sprite' : displayMode;
 
   // Hide native system arrow when Cursor = Gecko mode is active and pet is visible!
-  const hideNativeCursor = cursorMode === 'cursor' && petVisible && !closeupMode && (ready3d || isShowingSprite);
+  const hideNativeCursor = cursorMode === 'cursor' && petVisible && !closeupMode && ready3d;
 
   // OBS / Screen-recording pure transparent full-viewport mode (?mode=obs)
   if (obsMode) {
@@ -136,11 +131,6 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
         }`}
       >
         <div ref={sdfMountRef} className="absolute inset-0 w-full h-full pointer-events-none" />
-        <canvas
-          ref={canvas2dRef}
-          data-testid="gecko-canvas"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        />
       </div>
     );
   }
@@ -156,50 +146,47 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
               {activeMorph.name}
             </span>
 
-            {!isShowingSprite && (
-              <div
-                role="group"
-                aria-label="描边样式切换"
-                className="hidden md:inline-flex items-center p-0.5 bg-[#ECE8E0] rounded-lg shrink-0"
-              >
-                {(
-                  [
-                    { id: 'none', label: '无边' },
-                    { id: 'soft', label: '柔边' },
-                    { id: 'sticker', label: '贴纸边' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={rimStyle === opt.id}
-                    onClick={() => setRimStyle(opt.id)}
-                    className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      rimStyle === opt.id
-                        ? 'bg-white text-[#1C1917] shadow-xs'
-                        : 'text-[#57534E] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              aria-pressed={cursorMode === 'cursor'}
-              onClick={() => setCursorMode((m) => (m === 'cursor' ? 'follow' : 'cursor'))}
-              title="Ctrl+Shift+G"
-              className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                cursorMode === 'cursor'
-                  ? 'bg-[#FFF3E6] border-[#E8853A] text-[#9A3412]'
-                  : 'bg-white border-[#DED8CE] text-[#57534E] hover:text-[#1C1917]'
-              }`}
+            <div
+              role="group"
+              aria-label="描边样式切换"
+              className="hidden md:inline-flex items-center p-0.5 bg-[#ECE8E0] rounded-lg shrink-0"
             >
-              <MousePointer2 className="w-3 h-3" />
-              <span>{cursorMode === 'cursor' ? '守宫光标' : '伴随'}</span>
-            </button>
+              {(
+                [
+                  { id: 'none', label: '无边' },
+                  { id: 'soft', label: '柔边' },
+                  { id: 'sticker', label: '贴纸边' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={rimStyle === opt.id}
+                  onClick={() => setRimStyle(opt.id)}
+                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    rimStyle === opt.id
+                      ? 'bg-white text-[#1C1917] shadow-xs'
+                      : 'text-[#57534E] hover:text-[#1C1917]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div role="group" aria-label="鼠标模式" className="inline-flex items-center p-0.5 bg-[#ECE8E0] rounded-lg shrink-0">
+              {CURSOR_MODES.map(({id, title, detail}) => (
+                <button key={id} type="button" aria-pressed={cursorMode === id}
+                  title={detail + ' · Ctrl+Shift+G'}
+                  onClick={() => setCursorMode(id)}
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                    cursorMode === id ? 'bg-white text-[#9A3412] shadow-xs' : 'text-[#57534E] hover:text-[#1C1917]'
+                  }`}>
+                  {cursorMode === id && <MousePointer2 className="w-3 h-3"/>}
+                  {title}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#78716C] shrink-0">
@@ -219,7 +206,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
           data-gecko-visible={String(petVisible)}
           data-gecko-morph={activeMorph.id}
           data-cursor-mode={cursorMode}
-          data-render-mode={effectiveRenderMode}
+          data-render-mode={displayMode}
           data-rim-style={rimStyle}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
@@ -336,22 +323,15 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             <p className="text-xs text-[#78716C]">划屏 · 轻点 · 双击 · 长按</p>
           </div>
 
-          {/* Dedicated compact local-sprite 3D SDF WebGL2 mount container */}
+          {/* The only pet surface is the live WebGL model. */}
           <div
             ref={sdfMountRef}
             className="absolute inset-0 w-full h-full pointer-events-none z-20 overflow-hidden"
           />
 
-          {petVisible && !isShowingSprite && !ready3d && (displayMode === 'unavailable'
+          {petVisible && !ready3d && (displayMode === 'unavailable'
             ? <button className="gecko-wait" onClick={retry3d}>3D 暂不可用 · 点此重试</button>
             : <span className="gecko-wait" role="status">正在加载 3D…</span>)}
-          {/* Reserved for user-selected sprite artwork. */}
-          <canvas
-            ref={canvas2dRef}
-            data-testid="gecko-canvas"
-            className="absolute inset-0 w-full h-full pointer-events-none z-20"
-          />
-
           {/* Parameterized delicate 3px precision pinpoint dot (HOTSPOT_CURSOR_PARAMS) */}
           <div
             ref={hotspotElRef}
@@ -402,25 +382,23 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                 <span className="hidden sm:inline">{soundEnabled ? '声效' : '静音'}</span>
               </button>
 
-              {!isShowingSprite && (
-                <button
-                  type="button"
-                  aria-pressed={closeupMode}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCloseupMode((v) => !v);
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                    closeupMode
-                      ? 'bg-[#FFF3E6] border-[#E8853A] text-[#9A3412]'
-                      : 'bg-white border-[#DED8CE] text-[#44403C] hover:border-[#C9520B]'
-                  }`}
-                >
-                  <Focus className="w-3.5 h-3.5" />
-                  <span>{closeupMode ? '返回' : '特写'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                aria-pressed={closeupMode}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCloseupMode((v) => !v);
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  closeupMode
+                    ? 'bg-[#FFF3E6] border-[#E8853A] text-[#9A3412]'
+                    : 'bg-white border-[#DED8CE] text-[#44403C] hover:border-[#C9520B]'
+                }`}
+              >
+                <Focus className="w-3.5 h-3.5" />
+                <span>{closeupMode ? '返回' : '特写'}</span>
+              </button>
 
               <button
                 type="button"
@@ -449,18 +427,14 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                   onPointerDown={(e) => e.stopPropagation()}
                   className="absolute right-0 bottom-12 w-56 bg-white border border-[#E2DCD2] rounded-xl shadow-lg py-1.5 z-40"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setCursorMode((m) => (m === 'cursor' ? 'follow' : 'cursor'));
-                      setTrayOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#1C1917] hover:bg-[#FAF6F0] flex items-center justify-between"
-                  >
-                    <span>{cursorMode === 'cursor' ? '切换为伴随模式' : '启用守宫光标'}</span>
-                    <MousePointer2 className="w-3.5 h-3.5 text-[#C9520B]" />
-                  </button>
+                  {CURSOR_MODES.map(({id, title, detail}) => (
+                    <button key={id} type="button" role="menuitemradio" aria-checked={cursorMode === id}
+                      onClick={() => { setCursorMode(id); setTrayOpen(false); }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#1C1917] hover:bg-[#FAF6F0] flex items-center justify-between">
+                      <span>{title}（{detail}）</span>
+                      {cursorMode === id && <Check className="w-3.5 h-3.5 text-[#C9520B]"/>}
+                    </button>
+                  ))}
 
                   <button
                     type="button"
@@ -504,56 +478,32 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                     ))}
                   </div>
 
-                  {!isShowingSprite && (
-                    <>
-                      <div className="px-3.5 py-1 text-[11px] text-[#78716C]">描边</div>
-                      <div className="px-2.5 pb-1 grid grid-cols-3 gap-1">
-                        {(
-                          [
-                            { id: 'none', label: '无边' },
-                            { id: 'soft', label: '柔边' },
-                            { id: 'sticker', label: '贴纸边' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => setRimStyle(opt.id)}
-                            className={`py-1.5 text-xs rounded-md font-medium transition-colors whitespace-nowrap ${
-                              rimStyle === opt.id
-                                ? 'bg-[#FFF0E0] text-[#C9520B]'
-                                : 'text-[#57534E] hover:bg-[#F5F2EB]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
+                  <div className="px-3.5 py-1 text-[11px] text-[#78716C]">描边</div>
+                  <div className="px-2.5 pb-1 grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'none', label: '无边' },
+                        { id: 'soft', label: '柔边' },
+                        { id: 'sticker', label: '贴纸边' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setRimStyle(opt.id)}
+                        className={`py-1.5 text-xs rounded-md font-medium transition-colors whitespace-nowrap ${
+                          rimStyle === opt.id
+                            ? 'bg-[#FFF0E0] text-[#C9520B]'
+                            : 'text-[#57534E] hover:bg-[#F5F2EB]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
 
                   <div className="my-1 border-t border-[#F1EDE6]" />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onToggleSpriteMode();
-                      setTrayOpen(false);
-                    }}
-                    disabled={!customSprite}
-                    className="w-full px-3.5 py-2 text-left text-xs text-[#1C1917] hover:bg-[#FAF6F0] disabled:text-[#A8A29E] disabled:hover:bg-transparent flex items-center justify-between"
-                  >
-                    <span>
-                      {customSprite
-                        ? useSpriteSheet
-                          ? '切换回默认外观'
-                          : '使用自定义精灵图'
-                        : '无自定义精灵图'}
-                    </span>
-                    <Sparkles className="w-3.5 h-3.5 text-[#78716C]" />
-                  </button>
 
                   <button
                     type="button"
