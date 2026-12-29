@@ -1,11 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronUp,
-  Copy,
   Dice5,
-  ExternalLink,
   Eye,
   EyeOff,
   Focus,
@@ -18,50 +16,15 @@ import {
   Sticker,
   Volume2,
   VolumeX,
-} from 'lucide-react';
-import type { GitHubReleaseLinks } from '../data/desktopRelease';
-import {
-  BEHAVIOR_CATALOG,
-  GeckoBrain,
-  getTargetFps,
-  type CursorMode,
-  type GeckoBehavior,
-} from '../gecko/stateMachine';
-import { GeckoMotionRig, solveGeckoPose, type GeckoPose } from '../gecko/kinematics';
-import {
-  drawExpressionOverlays,
-  renderTangerineGecko,
-} from '../gecko/renderer';
-import { GeckoSdfEngine, type RimStyle } from '../gecko/geckoSdfRenderer';
+} from '../ui/icons';
+import { BEHAVIOR_CATALOG, getTargetFps, type GeckoBehavior } from '../gecko/stateMachine';
+import { GECKO_MORPHS, type MorphId } from '../gecko/morphs';
 import { HOTSPOT_CURSOR_PARAMS } from '../gecko/geckoParams';
-import {
-  detectCursorIntentFromElement,
-  shouldShowPrecisionHotspot,
-} from '../gecko/cursorSemantics';
-import { GeckoSoundEngine } from '../gecko/soundEngine';
-import {
-  GECKO_MORPHS,
-  getMorphById,
-  type GeckoMorph,
-  type MorphId,
-} from '../gecko/morphs';
-import {
-  drawSpriteSheetFrame,
-  type SpriteSheetManifest,
-} from '../gecko/spriteSheet';
-import {
-  renderAdoptionCardDataUrl,
-  renderStickerDataUrl,
-} from '../gecko/cardExporter';
+import type { Capture } from '../gecko/cardExporter';
+import { useGeckoStage, type CustomSpriteAsset } from './useGeckoStage';
+export type { CustomSpriteAsset } from './useGeckoStage';
 import type { ShareModalMode } from './ShareExportModal';
-
-export interface CustomSpriteAsset {
-  image: HTMLImageElement;
-  manifest: SpriteSheetManifest;
-  fileName: string;
-}
-
-type RenderMode = 'sdf' | '2d';
+import { BrandMark } from './Brand';
 
 interface DesktopSandboxProps {
   petSize: number;
@@ -78,9 +41,8 @@ interface DesktopSandboxProps {
   geneSeed: number;
   onRollBlindbox: () => void;
   obsMode?: boolean;
-  githubLinks: GitHubReleaseLinks;
-  onOpenDesktopDownload: () => void;
-  onOpenShare: (mode: ShareModalMode, stickerUrl: string, cardUrl: string) => void;
+  paused?: boolean;
+  onOpenShare: (mode: ShareModalMode, capture: Capture) => void;
 }
 
 const DEMO_TASKS = [
@@ -107,16 +69,6 @@ const EXTRA_ACTIONS: Array<{ id: GeckoBehavior; label: string }> = [
   { id: 'sleep', label: '卷尾睡' },
 ];
 
-const OVERLAY_BEHAVIORS = new Set<GeckoBehavior>([
-  'happy',
-  'dizzy',
-  'sleep',
-  'head_tilt',
-  'crouch',
-  'typing',
-  'drag_tug',
-]);
-
 export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   petSize,
   onChangeSize,
@@ -132,572 +84,23 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   geneSeed,
   onRollBlindbox,
   obsMode = false,
-  githubLinks,
-  onOpenDesktopDownload,
+  paused,
   onOpenShare,
 }) => {
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const stageSizeRef = useRef<{ width: number; height: number }>({ width: 820, height: 540 });
-  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
-  const canvas2dDirtyRef = useRef<boolean>(false);
-  const hotspotElRef = useRef<HTMLDivElement | null>(null);
-  const sdfMountRef = useRef<HTMLDivElement | null>(null);
-  const brainRef = useRef<GeckoBrain>(new GeckoBrain(360, 325, 6.5));
-  const rigRef = useRef<GeckoMotionRig>(new GeckoMotionRig());
-  const soundRef = useRef<GeckoSoundEngine>(new GeckoSoundEngine());
-  const latestPoseRef = useRef<GeckoPose | null>(null);
-  const longPressTimerRef = useRef<number>(0);
-  const lastTapMsRef = useRef<number>(0);
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
-  const isDraggingRef = useRef<boolean>(false);
-  const pointerInsideRef = useRef<boolean>(false);
-
-  const [renderMode, setRenderMode] = useState<RenderMode>('sdf');
-  const [rimStyle, setRimStyle] = useState<RimStyle>('soft');
-  const [cursorMode, setCursorMode] = useState<CursorMode>('cursor');
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [closeupMode, setCloseupMode] = useState<boolean>(false);
   const [showAllActions, setShowAllActions] = useState<boolean>(false);
-  const [webglAvailable, setWebglAvailable] = useState<boolean>(true);
-  const [activeBehavior, setActiveBehavior] = useState<GeckoBehavior>('idle');
   const [trayOpen, setTrayOpen] = useState(false);
   const [checkedTasks, setCheckedTasks] = useState<boolean[]>([false, false, false]);
   const [clickThroughCount, setClickThroughCount] = useState(0);
-  const [scrollOffset, setScrollOffset] = useState(0);
   const [memoText, setMemoText] = useState('');
-  const [copiedMobileLink, setCopiedMobileLink] = useState(false);
-  const [dragChipOffset, setDragChipOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragOriginRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
-
-  const activeMorph: GeckoMorph = getMorphById(morphId);
-
-  const propsRef = useRef({
-    petSize,
-    petVisible,
-    useSpriteSheet,
-    customSprite,
-    renderMode,
-    rimStyle,
-    cursorMode,
-    closeupMode,
-    activeMorph,
-    geneSeed,
-    obsMode,
-  });
-  propsRef.current = {
-    petSize,
-    petVisible,
-    useSpriteSheet,
-    customSprite,
-    renderMode,
-    rimStyle,
-    cursorMode,
-    closeupMode,
-    activeMorph,
-    geneSeed,
-    obsMode,
-  };
-
-  // Keep Web Audio synthesizer muted/unmuted in sync with UI toggle
-  useEffect(() => {
-    soundRef.current.setEnabled(soundEnabled);
-  }, [soundEnabled]);
-
-  // Global keyboard shortcuts: Shift+G toggles Cursor=Gecko mode, typing drives Bongo-Cat paw taps!
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
-        e.preventDefault();
-        setCursorMode((m) => (m === 'cursor' ? 'follow' : 'cursor'));
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Shift' || e.key === 'CapsLock' || e.key === 'Tab' || e.key === 'Escape') return;
-      const isBackspace = e.key === 'Backspace' || e.key === 'Delete';
-      brainRef.current.handleKeyPress(isBackspace, performance.now());
-      soundRef.current.playKeyTap(brainRef.current.typingPawSide === 1, isBackspace);
-      setActiveBehavior(brainRef.current.behavior);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  // Mount compact local-sprite 3D SDF WebGL2 engine once + ResizeObserver (0 layout thrashing!)
-  useEffect(() => {
-    const stageEl = stageRef.current;
-    brainRef.current.cursorMode = propsRef.current.cursorMode;
-    brainRef.current.petSizePx = propsRef.current.petSize;
-
-    const updateCachedStageSize = () => {
-      if (!stageEl) return;
-      const r = stageEl.getBoundingClientRect();
-      if (r.width > 40 && r.height > 40) {
-        stageSizeRef.current = { width: r.width, height: r.height };
-      }
-    };
-    updateCachedStageSize();
-
-    if (stageEl) {
-      const { width, height } = stageSizeRef.current;
-      const cx = width * 0.5;
-      const cy = height * (width < 520 ? 0.56 : 0.66);
-      brainRef.current.cursorX = cx + 42;
-      brainRef.current.cursorY = cy + 6;
-      brainRef.current.snapToCursorHotspot();
-    }
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (stageEl && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        const { width, height } = entry.contentRect;
-        if (width > 40 && height > 40) {
-          stageSizeRef.current = { width, height };
-        }
-      });
-      resizeObserver.observe(stageEl);
-    }
-
-    const mountEl = sdfMountRef.current;
-    let engine: GeckoSdfEngine | null = null;
-    if (mountEl) {
-      try {
-        engine = new GeckoSdfEngine(mountEl, { preserveDrawingBuffer: false, fixedCanvas: false });
-      } catch {
-        engine = null;
-        setWebglAvailable(false);
-        setRenderMode('2d');
-      }
-    }
-
-    let disposed = false;
-    let rafId = 0;
-    let timerId = 0;
-    let pendingAfterDraw: { cancel: () => void } | null = null;
-    let lastTickMs = performance.now();
-    let lastRenderMs = 0;
-    let lastReportedBehavior: GeckoBehavior = 'idle';
-
-    const scheduleNext = (useSoftwareAfterDraw: boolean, minDelayMs: number) => {
-      if (disposed) return;
-      if (useSoftwareAfterDraw && engine) {
-        pendingAfterDraw = engine.scheduleAfterDraw(step, minDelayMs);
-      } else if (minDelayMs >= 80 && !engine) {
-        timerId = window.setTimeout(() => {
-          rafId = window.requestAnimationFrame(step);
-        }, minDelayMs);
-      } else {
-        rafId = window.requestAnimationFrame(step);
-      }
-    };
-
-    const step = () => {
-      if (disposed) return;
-
-      const nowMs = performance.now();
-      const {
-        petSize: size,
-        petVisible: visible,
-        useSpriteSheet: spriteOn,
-        customSprite: sprite,
-        renderMode: mode,
-        rimStyle: rim,
-        cursorMode: cMode,
-        closeupMode: closeup,
-        activeMorph: morph,
-        geneSeed: seed,
-        obsMode: isObs,
-      } = propsRef.current;
-
-      const brain = brainRef.current;
-      const rig = rigRef.current;
-      const stage = stageRef.current;
-      const canvas2d = canvas2dRef.current;
-      if (!stage || !canvas2d) {
-        scheduleNext(false, 16);
-        return;
-      }
-
-      brain.cursorMode = cMode;
-      brain.petSizePx = size;
-
-      const targetFps = getTargetFps(brain.behavior, !visible);
-      if (targetFps === 0) {
-        if (canvas2dDirtyRef.current) {
-          const ctx2d = canvas2d.getContext('2d');
-          if (ctx2d) ctx2d.clearRect(0, 0, canvas2d.width, canvas2d.height);
-          canvas2dDirtyRef.current = false;
-        }
-        if (engine) engine.clear();
-        if (hotspotElRef.current) hotspotElRef.current.style.opacity = '0';
-        timerId = window.setTimeout(step, 160);
-        return;
-      }
-
-      const minFrameMs = 1000 / targetFps;
-      const wantSdf = mode === 'sdf' && !(spriteOn && sprite) && engine !== null;
-
-      if (!wantSdf || !engine?.isSoftwareGl) {
-        if (nowMs - lastRenderMs < minFrameMs * 0.92) {
-          scheduleNext(false, 0);
-          return;
-        }
-      }
-
-      const frameStartMs = performance.now();
-      const dtSec = Math.min(0.14, Math.max(0.001, (nowMs - lastTickMs) / 1000));
-      lastTickMs = nowMs;
-      lastRenderMs = nowMs;
-
-      const { width: stageW, height: stageH } = stageSizeRef.current;
-      brain.update(dtSec, {
-        width: stageW,
-        height: Math.max(200, stageH - (isObs ? 0 : 44)),
-        pad: Math.max(48, size * 0.45),
-      });
-
-      if (brain.behavior !== lastReportedBehavior) {
-        if (brain.behavior === 'happy') {
-          soundRef.current.playHappyChirp();
-        }
-        lastReportedBehavior = brain.behavior;
-        setActiveBehavior(brain.behavior);
-      }
-
-      const pose = solveGeckoPose(
-        {
-          behavior: brain.behavior,
-          totalTime: brain.totalTime,
-          stateElapsed: brain.stateElapsed,
-          heading: brain.heading,
-          moveSpeed: brain.moveSpeed,
-          cursorX: brain.cursorX,
-          cursorY: brain.cursorY,
-          petX: brain.petX,
-          petY: brain.petY,
-          blinkPhase: brain.blinkPhase,
-          turnRate: brain.turnRate,
-          accelPush: brain.accelPush,
-          travelDist: brain.travelDist,
-          typingPawSide: brain.typingPawSide,
-          typingPulse: brain.typingPulse,
-          backspaceRecoil: brain.backspaceRecoil,
-          dtSec,
-        },
-        rig,
-      );
-      latestPoseRef.current = pose;
-
-      const liveOpacity = closeup && !isObs ? 1.0 : brain.typingOpacity;
-      stage.dataset.typingOpacity = liveOpacity.toFixed(2);
-
-      // Update lightweight GPU-composited precision hotspot dot (ZERO 2D canvas bandwidth!)
-      const hotspotCfg = shouldShowPrecisionHotspot(
-        cMode === 'cursor' && !closeup && pointerInsideRef.current,
-        brain.cursorIntent,
-        brain.behavior === 'typing',
-      );
-      const hotspotEl = hotspotElRef.current;
-      if (hotspotEl) {
-        if (hotspotCfg.visible) {
-          const isText = brain.cursorIntent === 'text';
-          const w = isText
-            ? HOTSPOT_CURSOR_PARAMS.caretWidthPx
-            : hotspotCfg.emphasized
-              ? HOTSPOT_CURSOR_PARAMS.activeDotSizePx
-              : HOTSPOT_CURSOR_PARAMS.dotSizePx;
-          const h = isText ? HOTSPOT_CURSOR_PARAMS.caretHeightPx : w;
-          hotspotEl.style.opacity = '1';
-          hotspotEl.style.width = `${w}px`;
-          hotspotEl.style.height = `${h}px`;
-          hotspotEl.style.borderRadius = isText ? '1px' : '9999px';
-          hotspotEl.style.transform = `translate3d(${brain.cursorX - w * 0.5}px, ${brain.cursorY - h * 0.5}px, 0)`;
-          hotspotEl.dataset.mode = isText ? 'text' : hotspotCfg.emphasized ? 'active' : 'dot';
-        } else {
-          hotspotEl.style.opacity = '0';
-        }
-      }
-
-      if (wantSdf && engine) {
-        engine.resize(stageW, stageH);
-        engine.renderFrame(
-          pose,
-          brain.behavior,
-          morph,
-          seed,
-          brain.totalTime,
-          brain.petX,
-          brain.petY,
-          size,
-          closeup && !isObs,
-          dtSec,
-          false,
-          liveOpacity,
-          rim,
-        );
-
-        // On-demand 2D overlay: ONLY paint when expression badges are active (0ms overhead when idle/crawling!)
-        const needsOverlay = OVERLAY_BEHAVIORS.has(brain.behavior);
-        if (needsOverlay) {
-          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-          const targetW = Math.max(1, Math.round(stageW * dpr));
-          const targetH = Math.max(1, Math.round(stageH * dpr));
-          if (canvas2d.width !== targetW || canvas2d.height !== targetH) {
-            canvas2d.width = targetW;
-            canvas2d.height = targetH;
-          }
-          const ctx2d = canvas2d.getContext('2d');
-          if (ctx2d) {
-            ctx2d.save();
-            ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx2d.clearRect(0, 0, stageW, stageH);
-            const zoomBlend = closeup && !isObs ? 1 : 0;
-            const badgeX = zoomBlend ? stageW * 0.5 : brain.petX;
-            const badgeY = zoomBlend ? stageH * 0.51 : brain.petY;
-            const badgeUnit = (size / 106) * (zoomBlend ? 2.1 : 1.0);
-            ctx2d.globalAlpha = liveOpacity;
-            drawExpressionOverlays(ctx2d, brain.behavior, brain.totalTime, badgeX, badgeY, badgeUnit);
-            ctx2d.restore();
-            canvas2dDirtyRef.current = true;
-          }
-        } else if (canvas2dDirtyRef.current) {
-          const ctx2d = canvas2d.getContext('2d');
-          if (ctx2d) ctx2d.clearRect(0, 0, canvas2d.width, canvas2d.height);
-          canvas2dDirtyRef.current = false;
-        }
-
-        stage.dataset.frameMs = (performance.now() - frameStartMs).toFixed(2);
-        scheduleNext(engine.isSoftwareGl, engine.isSoftwareGl ? Math.max(45, minFrameMs) : 0);
-      } else {
-        if (engine) engine.clear();
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-        const targetW = Math.max(1, Math.round(stageW * dpr));
-        const targetH = Math.max(1, Math.round(stageH * dpr));
-        if (canvas2d.width !== targetW || canvas2d.height !== targetH) {
-          canvas2d.width = targetW;
-          canvas2d.height = targetH;
-        }
-        const ctx2d = canvas2d.getContext('2d');
-        if (ctx2d) {
-          ctx2d.save();
-          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx2d.clearRect(0, 0, stageW, stageH);
-          ctx2d.globalAlpha = liveOpacity;
-
-          let drewSprite = false;
-          if (spriteOn && sprite) {
-            drewSprite = drawSpriteSheetFrame(
-              ctx2d,
-              sprite.image,
-              sprite.manifest,
-              brain.behavior,
-              brain.stateElapsed,
-              pose.globalRotation,
-              brain.petX,
-              brain.petY,
-              size,
-            );
-          }
-
-          if (!drewSprite) {
-            renderTangerineGecko(
-              ctx2d,
-              pose,
-              brain.behavior,
-              brain.totalTime,
-              brain.petX,
-              brain.petY,
-              size,
-              morph,
-            );
-          }
-          ctx2d.restore();
-          canvas2dDirtyRef.current = true;
-        }
-
-        stage.dataset.frameMs = (performance.now() - frameStartMs).toFixed(2);
-        scheduleNext(false, 0);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(step);
-
-    return () => {
-      disposed = true;
-      resizeObserver?.disconnect();
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
-      window.clearTimeout(longPressTimerRef.current);
-      pendingAfterDraw?.cancel();
-      engine?.dispose();
-      soundRef.current.dispose();
-    };
-  }, []);
-
-  // Unified Pointer Events: desktop mouse + Xiaohongshu mobile touch gestures + semantic cursor detection
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    pointerInsideRef.current = true;
-    const lx = e.clientX - rect.left;
-    const ly = e.clientY - rect.top;
-
-    // Update draggable chip position when user is playing tug-of-war drag!
-    if (dragOriginRef.current) {
-      const nextX = Math.max(-72, Math.min(72, dragOriginRef.current.baseX + (e.clientX - dragOriginRef.current.startX)));
-      const nextY = Math.max(-24, Math.min(32, dragOriginRef.current.baseY + (e.clientY - dragOriginRef.current.startY)));
-      setDragChipOffset({ x: nextX, y: nextY });
-    }
-
-    // Detect drag-selection or interactive element intent under cursor
-    const activeDrag =
-      isDraggingRef.current ||
-      (e.buttons === 1 &&
-        pointerDownPosRef.current !== null &&
-        Math.hypot(lx - pointerDownPosRef.current.x, ly - pointerDownPosRef.current.y) > 9);
-    if (activeDrag && !isDraggingRef.current) {
-      isDraggingRef.current = true;
-      soundRef.current.playGrabTug();
-    }
-
-    const intent = detectCursorIntentFromElement(e.target as Element | null, activeDrag);
-    brainRef.current.setCursorIntent(intent);
-
-    if (pointerDownPosRef.current && e.pointerType === 'touch') {
-      const moved = Math.hypot(lx - pointerDownPosRef.current.x, ly - pointerDownPosRef.current.y);
-      if (moved > 10) {
-        window.clearTimeout(longPressTimerRef.current);
-      }
-    }
-    brainRef.current.handleMove(lx, ly, performance.now());
-  };
-
-  const handlePointerLeave = () => {
-    pointerInsideRef.current = false;
-    isDraggingRef.current = false;
-    dragOriginRef.current = null;
-    setDragChipOffset({ x: 0, y: 0 });
-    brainRef.current.setCursorIntent('default');
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    pointerInsideRef.current = true;
-    if (rect) {
-      const lx = e.clientX - rect.left;
-      const ly = e.clientY - rect.top;
-      brainRef.current.cursorX = lx;
-      brainRef.current.cursorY = ly;
-      pointerDownPosRef.current = { x: lx, y: ly };
-    }
-
-    if (e.pointerType === 'touch') {
-      const now = performance.now();
-      if (now - lastTapMsRef.current < 310) {
-        brainRef.current.handleRightClick();
-        soundRef.current.playHeadTilt();
-        setActiveBehavior('head_tilt');
-        lastTapMsRef.current = 0;
-      } else {
-        lastTapMsRef.current = now;
-        const next = brainRef.current.handleLeftClick();
-        if (next === 'tongue_lick') soundRef.current.playTongueLick();
-        else soundRef.current.playPawTap();
-        setActiveBehavior(next);
-      }
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = window.setTimeout(() => {
-        brainRef.current.handleMiddleDown();
-        setActiveBehavior('crouch');
-      }, 360);
-      return;
-    }
-
-    if (e.button === 0) {
-      // Do not interrupt if clicking inside text input to focus — still give a crisp light paw tap!
-      const next = brainRef.current.handleLeftClick();
-      if (next === 'tongue_lick') soundRef.current.playTongueLick();
-      else soundRef.current.playPawTap();
-      setActiveBehavior(next);
-    } else if (e.button === 1) {
-      e.preventDefault();
-      brainRef.current.handleMiddleDown();
-      setActiveBehavior('crouch');
-    } else if (e.button === 2) {
-      brainRef.current.handleRightClick();
-      soundRef.current.playHeadTilt();
-      setActiveBehavior('head_tilt');
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    window.clearTimeout(longPressTimerRef.current);
-    pointerDownPosRef.current = null;
-    isDraggingRef.current = false;
-    dragOriginRef.current = null;
-    setDragChipOffset({ x: 0, y: 0 });
-    const intent = detectCursorIntentFromElement(e.target as Element | null, false);
-    brainRef.current.setCursorIntent(intent);
-    if (e.pointerType === 'touch' || e.button === 1) {
-      brainRef.current.handleMiddleUp();
-    }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    brainRef.current.handleScroll(e.deltaY);
-    setActiveBehavior(e.deltaY < 0 ? 'climb_up' : 'climb_down');
-    setScrollOffset((prev) => Math.max(0, Math.min(240, prev + Math.round(e.deltaY * 0.25))));
-  };
-
-  const handleQuickTrigger = (behavior: GeckoBehavior) => {
-    const brain = brainRef.current;
-    if (behavior === 'crawl') {
-      const rect = stageRef.current?.getBoundingClientRect();
-      const targetX = rect ? (brain.petX > rect.width * 0.55 ? 140 : rect.width - 160) : 340;
-      const targetY = rect ? (brain.petY > rect.height * 0.5 ? 160 : rect.height - 130) : 260;
-      brain.cursorX = targetX;
-      brain.cursorY = targetY;
-      brain.triggerBehavior('crawl', 1.6);
-    } else {
-      brain.triggerBehavior(behavior, behavior === 'dizzy' ? 2.6 : 2.1);
-    }
-    setActiveBehavior(behavior);
-  };
-
-  const handleOpenExport = (mode: ShareModalMode) => {
-    const brain = brainRef.current;
-    const pose =
-      latestPoseRef.current ??
-      solveGeckoPose({
-        behavior: brain.behavior,
-        totalTime: brain.totalTime,
-        stateElapsed: brain.stateElapsed,
-        heading: -0.35,
-        moveSpeed: 0,
-        cursorX: brain.cursorX,
-        cursorY: brain.cursorY,
-        petX: brain.petX,
-        petY: brain.petY,
-        blinkPhase: 0,
-      });
-
-    const stickerUrl = renderStickerDataUrl({
-      pose,
-      behavior: brain.behavior,
-      morph: activeMorph,
-      time: brain.totalTime,
-    });
-    const cardUrl = renderAdoptionCardDataUrl({
-      petName,
-      morph: activeMorph,
-      geneSeed,
-      behavior: brain.behavior,
-      pose,
-      time: brain.totalTime,
-    });
-    onOpenShare(mode, stickerUrl, cardUrl);
-  };
+  const {
+    stageRef, sdfMountRef, canvas2dRef, hotspotElRef, soundEnabled, setSoundEnabled,
+    renderMode, setRenderMode, webglAvailable, rimStyle, setRimStyle, setCursorMode,
+    cursorMode, closeupMode, setCloseupMode, activeBehavior, activeMorph, handleQuickTrigger,
+    handlePointerMove, handlePointerDown, handlePointerUp, handlePointerLeave, handleWheel,
+    startDrag, dragChipOffset, scrollOffset, capture, ready3d
+  } = useGeckoStage({ petSize, petVisible, useSpriteSheet, customSprite,
+    morphId, petName, geneSeed, obsMode, paused });
+  const handleOpenExport = (mode: ShareModalMode) => onOpenShare(mode, capture());
 
   const toggleTask = (idx: number) => {
     setCheckedTasks((prev) => prev.map((v, i) => (i === idx ? !v : v)));
@@ -707,7 +110,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   const currentFps = getTargetFps(activeBehavior, !petVisible);
   const meta = BEHAVIOR_CATALOG[activeBehavior];
   const isShowingSprite = useSpriteSheet && customSprite !== null;
-  const effectiveRenderMode = isShowingSprite ? 'sprite' : renderMode;
+  const effectiveRenderMode = isShowingSprite ? 'sprite' : renderMode === 'sdf' && ready3d ? 'sdf' : '2d';
 
   // Hide native system arrow when Cursor = Gecko mode is active and pet is visible!
   const hideNativeCursor = cursorMode === 'cursor' && petVisible && !closeupMode;
@@ -724,6 +127,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerLeave}
         onPointerLeave={handlePointerLeave}
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
@@ -855,7 +259,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerLeave}
           onPointerLeave={handlePointerLeave}
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()}
@@ -935,16 +339,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                   data-cursor-intent="pointer"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    isDraggingRef.current = true;
-                    dragOriginRef.current = {
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      baseX: dragChipOffset.x,
-                      baseY: dragChipOffset.y,
-                    };
-                    brainRef.current.setCursorIntent('grab');
-                    soundRef.current.playGrabTug();
-                    setActiveBehavior('drag_tug');
+                    startDrag(e);
                   }}
                   style={{
                     transform: `translate3d(${dragChipOffset.x}px, ${dragChipOffset.y}px, 0)`,
@@ -1070,13 +465,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                 onPointerDown={(e) => e.stopPropagation()}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#1C1917] bg-white border border-[#DED8CE] hover:border-[#C9520B] transition-colors whitespace-nowrap shrink-0"
               >
-                <span
-                  aria-hidden="true"
-                  className="inline-block w-3.5 h-3.5 rounded-full border border-black/10"
-                  style={{
-                    background: `linear-gradient(135deg, ${activeMorph.swatchHex}, ${activeMorph.tailHex})`,
-                  }}
-                />
+                <BrandMark size={16}/>
                 <span>托盘</span>
                 <ChevronUp
                   className={`w-3.5 h-3.5 text-[#78716C] transition-transform ${
@@ -1216,83 +605,8 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
         </div>
       </div>
 
-      {/* Mobile Xiaohongshu Minimal Strip: Morph Swatches + GitHub PC Jump Card */}
-      <div className="sm:hidden space-y-3">
-        <div
-          role="radiogroup"
-          aria-label="切换守宫品系"
-          className="flex items-center gap-1.5 overflow-x-auto pb-1"
-        >
-          {GECKO_MORPHS.map((m) => {
-            const selected = m.id === morphId;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => onChangeMorph(m.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  selected
-                    ? 'bg-[#FFF3E6] border-[#E8853A] text-[#9A3412]'
-                    : 'bg-white border-[#E5E0D8] text-[#44403C]'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className="w-3 h-3 rounded-full border border-black/10"
-                  style={{
-                    background: `linear-gradient(135deg, ${m.swatchHex} 52%, ${m.tailHex} 52%)`,
-                  }}
-                />
-                <span>{m.name}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#1C1917]">电脑桌面版</div>
-            <div className="text-xs text-[#78716C] truncate">Windows / macOS · 双击替换鼠标</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              aria-label="复制 GitHub 链接发给电脑"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(githubLinks.releasesUrl);
-                  setCopiedMobileLink(true);
-                  window.setTimeout(() => setCopiedMobileLink(false), 1800);
-                } catch {
-                  onOpenDesktopDownload();
-                }
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-[#1C1917] bg-[#FAF9F6] border border-[#DDD7CD] whitespace-nowrap"
-            >
-              {copiedMobileLink ? (
-                <Check className="w-3.5 h-3.5 text-[#16A34A]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-[#78716C]" />
-              )}
-              <span>{copiedMobileLink ? '已复制' : '复制'}</span>
-            </button>
-            <a
-              href={githubLinks.releasesUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-[#E06414] hover:bg-[#C9520B] whitespace-nowrap"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>GitHub</span>
-            </a>
-          </div>
-        </div>
-      </div>
-
       {/* Desktop Right: Morph Swatches + Quick Export + Action Chips */}
-      <aside className="hidden sm:flex bg-white border border-[#E5E0D8] rounded-2xl p-4 flex-col justify-between gap-4">
+      <aside className="flex bg-white border border-[#E5E0D8] rounded-2xl p-4 flex-col justify-between gap-4">
         {/* 1. 8 Morph Swatches + Blindbox */}
         <div>
           <div className="flex items-center justify-between gap-2">

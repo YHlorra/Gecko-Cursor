@@ -1,62 +1,232 @@
+import {buildSdfRigFrame, jointHeightY} from './geckoSdfMath';
 import type { GeckoPose, Vec2 } from './kinematics';
 import { getMorphById, rgb01ToCss, type GeckoMorph } from './morphs';
 import type { GeckoBehavior } from './stateMachine';
 
-function mixRgb(
-  a: [number, number, number],
-  b: [number, number, number],
-  t: number,
-): [number, number, number] {
-  const k = Math.max(0, Math.min(1, t));
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+type RGB = GeckoMorph['headRgb'];
+type Ctx = CanvasRenderingContext2D;
+
+function mix(a: RGB, b: RGB, t: number): RGB {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-/**
- * Renders the slender Leopard Gecko on Canvas 2D for any of the 8 morphs.
- * Used as:
- * 1. Crisp 2D vector mode & non-WebGL fallback
- * 2. Sprite Sheet template baker
- * 3. High-res transparent sticker & Xiaohongshu adoption card renderer
- */
+// Project the same spine, tail and limbs used by the WebGL model into the
+// studio camera. This path also runs during early interaction and exports.
+function camera(pose: GeckoPose, behavior: GeckoBehavior) {
+  const cos = Math.cos(pose.globalRotation), sin = Math.sin(pose.globalRotation);
+  // During a climb the gecko is on the glass, parallel to the screen.
+  // Projecting it along the floor here would hide the body behind its face.
+  if (behavior === 'climb_up' || behavior === 'climb_down') {
+    return (p: Vec2, height: number) => ({x: -p.y * sin, y: (p.x + 6) * sin * .9, z: height});
+  }
+  const roll = Math.cos(pose.bellyRoll * Math.PI), tilt = Math.sin(pose.bellyRoll * Math.PI);
+  const pivot = 5.8 + tilt * 1.4;
+  return (p: Vec2, height: number) => {
+    const side = p.y * roll - (height - pivot) * tilt;
+    const x = (p.x + 6) * cos - side * sin;
+    const z = (p.x + 6) * sin + side * cos - 106;
+    const y = pivot + (height - pivot) * roll + p.y * tilt - 44.5;
+    const distance = .90 - (.345976 * y + .938243 * z) * .0022;
+    return {x: x / distance, y: (.345976 * z - .938243 * y) / distance, z};
+  };
+}
+
+// Join the outer tangent points with a single rounded contour. Individual
+// skeleton joints must never appear as disks, even when the tail is curled.
+function silhouette(points: Vec2[], radii: number[]) {
+  const outline = new Path2D();
+  const last = points.length - 1;
+  const angles = points.map((_,i) => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(last, i + 1)];
+    return Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+  });
+  for (const sign of [1, -1]) {
+    const edge = points.map((p,i) => ({
+      x: p.x + Math.cos(angles[i]) * radii[i] * sign,
+      y: p.y + Math.sin(angles[i]) * radii[i] * sign,
+    }));
+    if (sign < 0) edge.reverse();
+    else outline.moveTo(edge[0].x,edge[0].y);
+    for (let i = 1; i < last; i++) {
+      const a = edge[i], b = edge[i+1];
+      outline.quadraticCurveTo(a.x,a.y,(a.x+b.x)/2,(a.y+b.y)/2);
+    }
+    const end = sign > 0 ? last : 0;
+    const angle = angles[end] + (sign < 0 ? Math.PI : 0);
+    outline.arc(points[end].x,points[end].y,radii[end],angle,angle - Math.PI,true);
+  }
+  outline.closePath();
+  return outline;
+}
+
 export function renderTangerineGecko(
-  ctx: CanvasRenderingContext2D,
-  pose: GeckoPose,
-  behavior: GeckoBehavior,
-  time: number,
-  centerX: number,
-  centerY: number,
-  sizePx: number,
-  morph: GeckoMorph = getMorphById('tangerine'),
+  ctx: Ctx, pose: GeckoPose, behavior: GeckoBehavior, time: number,
+  centerX: number, centerY: number, sizePx: number,
+  morph: GeckoMorph = getMorphById('tangerine'), seed = 1024,
 ): void {
-  const unit = sizePx / 120;
+  const frame = buildSdfRigFrame(pose);
+  const project = camera(pose,behavior);
+  const low = behavior === 'crouch' || behavior === 'drag_tug';
+  const stand = pose.sleeping ? .12 : low ? .48 : 1;
+  const pitch = pose.sleeping ? -.14 : .24 + pose.headPitch * .28;
+  const points = frame.joints.map((p,i) => project(p,
+    jointHeightY(i,stand,pose.happyAmount*2,low ? 1.4 : 0, Math.max(0,pitch)*2.4)));
+  const body = silhouette(points,frame.radii.map(r => r*.86));
+  const head = project(pose.headPos, 4.4 + 5.2*stand - (low ? 1.1 : 0) + pitch*3);
+  const flip = pose.bellyRoll;
+  const skin = (color: RGB) => rgb01ToCss(mix(color,morph.bellyRgb,flip * .91));
 
   ctx.save();
-  ctx.translate(centerX, centerY);
-  ctx.scale(unit, unit);
-  ctx.rotate(pose.globalRotation);
-
-  // 1. Soft grounding shadow underneath
-  drawSoftShadow(ctx, pose);
-
-  // 1b. Crisp die-cut white vinyl sticker outline (brocketdesign/cat-cursor readability!)
-  drawStickerRim(ctx, pose);
-
-  // 2. Four splayed 5-toed limbs
-  drawLimbs(ctx, pose, morph);
-
-  // 3. Signature elongated plump Carrot-Tail
-  drawPlumpTail(ctx, pose, morph);
-
-  // 4. Slender torso
-  drawTorso(ctx, pose, morph);
-
-  // 5. Sculpted spearhead head, soulful eyes, curved pink tongue
-  drawHeadAndFace(ctx, pose, behavior, morph);
-
+  ctx.translate(centerX,centerY);
+  ctx.scale(sizePx/92,sizePx/92);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.save();
+  ctx.translate(0, 2 + 2*stand);
+  ctx.fillStyle = 'rgba(76,43,21,.13)';
+  ctx.fill(body);
   ctx.restore();
 
-  // 6. World-upright expression overlays (hearts, dizzy stars, curious ?, zZz)
-  drawExpressionOverlays(ctx, behavior, time, centerX, centerY, unit);
+  const limbs = frame.limbs.map((limb,i) => {
+    const boost = i === 0 ? limb.lift*2.2 : 0;
+    const shoulder = project(limb.shoulder,3.1 + 2*stand);
+    const elbow = project(limb.elbow,2.2 + 1.4*stand + limb.lift*2.2 + boost*.45);
+    const foot = project(limb.foot,1.4 + limb.lift*3.4 + boost);
+    const path = new Path2D();
+    path.moveTo(shoulder.x,shoulder.y);
+    path.lineTo(elbow.x,elbow.y);
+    path.lineTo(foot.x,foot.y);
+    const toes = new Path2D();
+    const angle = Math.atan2(foot.y-elbow.y,foot.x-elbow.x);
+    for (let t = -2; t <= 2; t++) {
+      const a = angle + t*.48, len = 2.7 - Math.abs(t)*.28;
+      toes.moveTo(foot.x,foot.y);
+      toes.lineTo(foot.x + Math.cos(a)*len,foot.y + Math.sin(a)*len);
+    }
+    return {path,toes,near:foot.z > shoulder.z};
+  });
+  function paws(pass: 'rim' | 'back' | 'front') {
+    for (const {path,toes,near} of limbs) {
+      if (pass !== 'rim' && near !== (pass === 'front')) continue;
+      ctx.lineWidth = pass === 'rim' ? 5.9 : 3.4;
+      ctx.strokeStyle = pass === 'rim' ? '#fffaf3' : skin(morph.limbRgb);
+      ctx.stroke(path);
+      ctx.lineWidth = pass === 'rim' ? 3.4 : 1.15;
+      ctx.stroke(toes);
+    }
+  }
+  paws('rim');
+  ctx.strokeStyle = '#fffaf3';
+  ctx.lineWidth = 2.8;
+  ctx.stroke(body);
+  ctx.beginPath();
+  ctx.ellipse(head.x,head.y,9.1,6.95,pose.headRoll*.64,0,Math.PI*2);
+  ctx.stroke();
+  paws('back');
+  const tip = points[points.length-1];
+  const grad = ctx.createLinearGradient(points[0].x,points[0].y,tip.x,tip.y);
+  grad.addColorStop(0,skin(morph.torsoStartRgb));
+  grad.addColorStop(.43,skin(morph.torsoEndRgb));
+  grad.addColorStop(.59,skin(morph.tailBaseRgb));
+  grad.addColorStop(.70 + .2 * morph.carrotCoverage,skin(morph.tailMidRgb));
+  grad.addColorStop(1,skin(morph.tailTipRgb));
+  ctx.fillStyle = grad;
+  ctx.fill(body);
+  ctx.save();
+  ctx.clip(body);
+  ctx.translate(0, -1.6);
+  ctx.strokeStyle = rgb01ToCss(morph.bellyRgb,.65);
+  ctx.lineWidth = 3.2;
+  ctx.stroke(body);
+  ctx.translate(0, 1.6);
+  ctx.fillStyle = rgb01ToCss(morph.spotRgb,.65 * (1-flip));
+  for (let i = 0; i < Math.floor(morph.spotDensity*24); i++) {
+    const index = 1 + i % 8;
+    const p = points[index];
+    const angle = seed*.13 + index*2.4 + Math.floor(i/8)*2.09;
+    const r = .4 + .19 * (i % 3);
+    ctx.beginPath();
+    ctx.arc(p.x + Math.sin(angle)*1.7,p.y + Math.cos(angle)*2.8,r,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.restore();
+  paws('front');
+  ctx.translate(head.x,head.y);
+  ctx.rotate(pose.headRoll*.64);
+  const facing = Math.cos(pose.globalRotation);
+  ctx.scale(facing < 0 ? -1 : 1,1);
+  drawFace(ctx,pose,morph,Math.abs(facing));
+  ctx.restore();
+  drawExpressionOverlays(ctx,behavior,time,centerX,centerY,sizePx/106);
+}
+
+function drawFace(ctx: Ctx, pose: GeckoPose, morph: GeckoMorph, side: number) {
+  const base = mix(morph.headRgb, morph.bellyRgb, pose.bellyRoll*.88);
+  const nose = 4.7*side + pose.headTilt;
+  const chin = new Path2D();
+  chin.ellipse(0,0,9.1,6.95,0,0,Math.PI*2);
+  const shade = ctx.createLinearGradient(0,-7,0,6);
+  shade.addColorStop(0,rgb01ToCss(mix(base,[1,1,1],.20)));
+  shade.addColorStop(.55,rgb01ToCss(base));
+  shade.addColorStop(.77,rgb01ToCss(morph.bellyRgb));
+  shade.addColorStop(1,rgb01ToCss(mix(morph.bellyRgb,morph.outlineRgb,.16)));
+  ctx.fillStyle = shade;
+  ctx.fill(chin);
+
+  for (const sign of [-1,1]) {
+    const near = sign < 0;
+    const x = nose*.42 + sign*5.25, y = -.4 - side*sign*.8;
+    const radius = near ? 2.5 : 2.5 - side*1.2;
+    ctx.fillStyle = rgb01ToCss(morph.blushRgb,.36 + pose.happyAmount*.36);
+    ctx.beginPath();
+    ctx.ellipse(x-.2,y+2.2,radius*.8,.75,0,0,2*Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = '#4d2c1c';
+    ctx.lineWidth = .65;
+    if (pose.sleeping || pose.happyAmount > .25 || pose.blinkClosed > .7) {
+      ctx.beginPath();
+      ctx.moveTo(x-radius*.8,y);
+      ctx.quadraticCurveTo(x,y+(pose.happyAmount ? -1.65 : 1.2),x+radius*.8,y);
+      ctx.stroke();
+    } else {
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.scale(1,1-pose.blinkClosed);
+      ctx.fillStyle = rgb01ToCss(mix(morph.irisRgb,morph.pupilRgb,.55));
+      ctx.beginPath();
+      ctx.arc(0,0,radius,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = rgb01ToCss(morph.pupilRgb);
+      ctx.beginPath();
+      const spin = pose.dizzyPhase*12*sign;
+      ctx.arc(pose.eyeLook.x*.18 + (pose.bellyUp ? Math.cos(spin)*.5 : 0),
+        pose.eyeLook.y*.14 + (pose.bellyUp ? Math.sin(spin)*.5 : 0),radius*.82,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#fffdf6';
+      ctx.beginPath();
+      ctx.arc(-radius*.26,-radius*.32,radius*.27,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = rgb01ToCss(morph.outlineRgb,.82);
+    ctx.beginPath();
+    ctx.arc(nose+sign*.87,1.5,.22,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(nose-2.9,2.7);
+  ctx.quadraticCurveTo(nose,4.35,nose+2.95,2.55);
+  ctx.strokeStyle = '#7e4826';
+  ctx.lineWidth = .49;
+  ctx.stroke();
+  if (pose.tongueOut > .04) {
+    ctx.beginPath();
+    ctx.moveTo(nose+.3,3.4);
+    ctx.quadraticCurveTo(nose+3.7,4.6,nose+4.4*pose.tongueOut,3.4-5.6*pose.tongueCurl);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ef8190';
+    ctx.stroke();
+  }
 }
 
 /**
@@ -123,475 +293,6 @@ export function drawExpressionOverlays(
     ctx.moveTo(20, -18 - wag);
     ctx.lineTo(25, -21 - wag);
     ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-/**
- * Draws the crisp, ultra-minimal 2.5px precision amber hotspot dot right at the exact click pixel
- * when Cursor = Gecko mode hides the system pointer — guarantees surgical accuracy on small checkboxes & text.
- */
-export function drawPrecisionHotspot(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  emphasized: boolean,
-  isText: boolean,
-  time: number,
-): void {
-  ctx.save();
-  if (isText) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y - 7);
-    ctx.lineTo(x, y + 7);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(224, 100, 20, 0.92)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(x, y - 6.5);
-    ctx.lineTo(x, y + 6.5);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  const pulse = emphasized ? 1 + Math.sin(time * 8) * 0.16 : 1;
-  const r = (emphasized ? 3.1 : 2.1) * pulse;
-
-  if (emphasized) {
-    ctx.beginPath();
-    ctx.arc(x, y, r + 3.2, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(224, 100, 20, 0.34)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-  }
-
-  ctx.beginPath();
-  ctx.arc(x, y, r + 1.1, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = emphasized ? '#E06414' : 'rgba(224, 100, 20, 0.85)';
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawSoftShadow(ctx: CanvasRenderingContext2D, pose: GeckoPose): void {
-  ctx.save();
-  ctx.fillStyle = 'rgba(132, 58, 16, 0.14)';
-  const spineR = [4.7, 7.3, 8.0, 6.9, 5.0];
-  pose.spine.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y + 3.0, spineR[i] * pose.bodyWidthScale, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  const tailR = [4.9, 5.65, 6.3, 5.8, 4.3, 2.25];
-  pose.tail.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y + 3.0, tailR[i], 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.restore();
-}
-
-function drawStickerRim(ctx: CanvasRenderingContext2D, pose: GeckoPose): void {
-  ctx.save();
-  ctx.fillStyle = '#FFFDF9';
-  const spineR = [4.65, 7.25, 7.95, 6.85, 4.95];
-  pose.spine.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, spineR[i] * pose.bodyWidthScale + 2.4, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  const tailR = [4.9, 5.65, 6.3, 5.8, 4.3, 2.25];
-  pose.tail.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, tailR[i] + 2.3, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.save();
-  ctx.translate(pose.headPos.x, pose.headPos.y);
-  ctx.rotate(pose.headTilt);
-  ctx.beginPath();
-  ctx.ellipse(-0.6, 0, 11.2, 11.0, 0, 0, Math.PI * 2);
-  ctx.ellipse(5.4, 0, 8.6, 7.0, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  ctx.restore();
-}
-
-function drawLimbs(ctx: CanvasRenderingContext2D, pose: GeckoPose, morph: GeckoMorph): void {
-  const anchors: Array<{ anchor: Vec2; side: number; swing: number; lift: number; isFront: boolean; isTap: boolean }> = [
-    { anchor: pose.spine[1], side: -1, swing: pose.legSwing[0], lift: pose.legLift[0], isFront: true, isTap: true },
-    { anchor: pose.spine[1], side: 1, swing: pose.legSwing[1], lift: pose.legLift[1], isFront: true, isTap: false },
-    { anchor: pose.spine[3], side: -1, swing: pose.legSwing[2], lift: pose.legLift[2], isFront: false, isTap: false },
-    { anchor: pose.spine[3], side: 1, swing: pose.legSwing[3], lift: pose.legLift[3], isFront: false, isTap: false },
-  ];
-
-  const limbFill = rgb01ToCss(mixRgb(morph.limbRgb, morph.bellyRgb, pose.bellyRoll * 0.65));
-  const toeFill = rgb01ToCss(mixRgb(morph.limbRgb, morph.bellyRgb, 0.45));
-  const outline = rgb01ToCss(morph.outlineRgb, 0.85);
-
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  for (const cfg of anchors) {
-    const reach = cfg.isTap ? pose.pawTapReach * 10.2 : 0;
-    const bellySplay = pose.bellyRoll * 2.1;
-
-    const shoulder: Vec2 = cfg.isFront
-      ? { x: cfg.anchor.x + 1.0, y: cfg.anchor.y + cfg.side * 5.0 * pose.bodyWidthScale }
-      : { x: cfg.anchor.x - 1.0, y: cfg.anchor.y + cfg.side * 4.9 * pose.bodyWidthScale };
-    const elbow: Vec2 = cfg.isFront
-      ? {
-          x: shoulder.x - 1.5 + cfg.swing * 3.1 + reach * 0.38,
-          y: shoulder.y + cfg.side * (4.3 + bellySplay + cfg.lift * 0.65),
-        }
-      : {
-          x: shoulder.x + 1.6 + cfg.swing * 2.9,
-          y: shoulder.y + cfg.side * (4.6 + bellySplay + cfg.lift * 0.65),
-        };
-    const foot: Vec2 = cfg.isFront
-      ? {
-          x: elbow.x + 5.7 + cfg.swing * 3.5 + reach * 0.68,
-          y: elbow.y + cfg.side * (2.5 - reach * 0.15 + bellySplay * 0.48),
-        }
-      : {
-          x: elbow.x - 4.9 + cfg.swing * 3.4,
-          y: elbow.y + cfg.side * (2.7 + bellySplay * 0.48),
-        };
-
-    ctx.beginPath();
-    ctx.moveTo(shoulder.x, shoulder.y);
-    ctx.lineTo(elbow.x, elbow.y);
-    ctx.lineTo(foot.x, foot.y);
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 4.9;
-    ctx.stroke();
-
-    ctx.strokeStyle = limbFill;
-    ctx.lineWidth = 3.7;
-    ctx.stroke();
-
-    // 5 crisp distinct rounded gecko toes
-    const baseAng = Math.atan2(foot.y - elbow.y, foot.x - elbow.x);
-    ctx.strokeStyle = toeFill;
-    ctx.lineWidth = 1.45;
-    for (let t = -2; t <= 2; t++) {
-      const ang = baseAng + t * 0.42;
-      const len = t === 0 ? 2.72 : Math.abs(t) === 1 ? 2.42 : 1.92;
-      ctx.beginPath();
-      ctx.moveTo(foot.x, foot.y);
-      ctx.lineTo(foot.x + Math.cos(ang) * len, foot.y + Math.sin(ang) * len);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-function drawPlumpTail(ctx: CanvasRenderingContext2D, pose: GeckoPose, morph: GeckoMorph): void {
-  const radii = [4.9, 5.65, 6.3, 5.8, 4.3, 2.25];
-  const outline = rgb01ToCss(morph.outlineRgb, 0.85);
-
-  ctx.save();
-  ctx.fillStyle = outline;
-  pose.tail.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radii[i] + 0.85, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  const tailPalette = [
-    mixRgb(morph.torsoEndRgb, morph.tailBaseRgb, 0.6),
-    morph.tailBaseRgb,
-    morph.tailMidRgb,
-    mixRgb(morph.tailMidRgb, morph.tailTipRgb, morph.carrotCoverage > 0.5 ? 0.35 : 0.65),
-    mixRgb(morph.tailMidRgb, morph.tailTipRgb, 0.82),
-    morph.tailTipRgb,
-  ];
-
-  pose.tail.forEach((p, i) => {
-    const col = mixRgb(tailPalette[i], morph.bellyRgb, pose.bellyRoll * 0.9);
-    ctx.fillStyle = rgb01ToCss(col);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radii[i], 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  if (pose.bellyRoll < 0.5) {
-    ctx.fillStyle = rgb01ToCss(morph.outlineRgb, 0.24);
-    for (let i = 1; i < 5; i++) {
-      const p = pose.tail[i];
-      const prev = pose.tail[i - 1];
-      const ang = Math.atan2(p.y - prev.y, p.x - prev.x);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(ang);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 0.9, radii[i] * 0.66, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    if (morph.spotDensity > 0.1) {
-      ctx.fillStyle = rgb01ToCss(morph.spotRgb, 0.78);
-      const pts = [
-        { x: pose.tail[3].x + 1.1, y: pose.tail[3].y - 2.0, r: 1.05 },
-        { x: pose.tail[4].x - 0.5, y: pose.tail[4].y + 1.4, r: 0.95 },
-        { x: pose.tail[4].x + 1.2, y: pose.tail[4].y - 1.0, r: 0.8 },
-      ];
-      for (const s of pts) {
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-  ctx.restore();
-}
-
-function drawTorso(ctx: CanvasRenderingContext2D, pose: GeckoPose, morph: GeckoMorph): void {
-  const radii = [4.65, 7.25, 7.95, 6.85, 4.95];
-  const outline = rgb01ToCss(morph.outlineRgb, 0.85);
-
-  ctx.save();
-  ctx.fillStyle = outline;
-  pose.spine.forEach((p, i) => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radii[i] * pose.bodyWidthScale + 0.85, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  pose.spine.forEach((p, i) => {
-    const dorsal = mixRgb(morph.torsoStartRgb, morph.torsoEndRgb, i / 4);
-    const col = mixRgb(dorsal, morph.bellyRgb, pose.bellyRoll * 0.92);
-    ctx.fillStyle = rgb01ToCss(col);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radii[i] * pose.bodyWidthScale, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  if (pose.bellyRoll < 0.5) {
-    // Soft dorsal highlight sheen
-    ctx.fillStyle = 'rgba(255, 245, 220, 0.24)';
-    for (let i = 1; i < 4; i++) {
-      ctx.beginPath();
-      ctx.ellipse(pose.spine[i].x, pose.spine[i].y, 4.2, 3.0 * pose.bodyWidthScale, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    if (morph.spotDensity > 0.1) {
-      ctx.fillStyle = rgb01ToCss(morph.spotRgb, 0.76);
-      const count = morph.spotDensity > 0.65 ? 9 : 3;
-      const spotOffsets = [
-        [0, -1.0, -3.2, 1.05],
-        [0, 0.8, 3.0, 0.95],
-        [3, -1.4, -4.1, 1.1],
-        [1, -2.0, -3.5, 1.2],
-        [1, 1.5, 3.6, 1.15],
-        [2, -0.5, -4.4, 1.25],
-        [2, 0.8, 2.2, 1.1],
-        [2, -2.4, 3.8, 1.15],
-        [3, 1.2, 3.4, 1.1],
-      ];
-      for (let k = 0; k < count; k++) {
-        const [si, ox, oy, r] = spotOffsets[k];
-        ctx.beginPath();
-        ctx.arc(pose.spine[si].x + ox, pose.spine[si].y + oy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  } else {
-    ctx.fillStyle = rgb01ToCss(morph.outlineRgb, 0.22);
-    for (let i = 1; i < 4; i++) {
-      ctx.beginPath();
-      ctx.ellipse(pose.spine[i].x, pose.spine[i].y, 1.0, 5.1, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function drawHeadAndFace(
-  ctx: CanvasRenderingContext2D,
-  pose: GeckoPose,
-  behavior: GeckoBehavior,
-  morph: GeckoMorph,
-): void {
-  ctx.save();
-  ctx.translate(pose.headPos.x, pose.headPos.y);
-  ctx.rotate(pose.headTilt);
-
-  const outline = rgb01ToCss(morph.outlineRgb, 0.85);
-  const headBase = mixRgb(morph.headRgb, morph.bellyRgb, pose.bellyRoll * 0.88);
-  const snoutBase = mixRgb(headBase, morph.bellyRgb, 0.14);
-
-  // Sculpted triangular leopard gecko head
-  ctx.fillStyle = outline;
-  ctx.beginPath();
-  ctx.ellipse(-1.2, 0, 8.6, 8.2, 0, 0, Math.PI * 2);
-  ctx.ellipse(5.1, 0, 6.7, 4.9, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = rgb01ToCss(headBase);
-  ctx.beginPath();
-  ctx.ellipse(-1.2, 0, 7.9, 7.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = rgb01ToCss(snoutBase);
-  ctx.beginPath();
-  ctx.ellipse(5.1, 0, 6.0, 4.3, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Curved fleshy pink tongue licking nose/eye
-  if (pose.tongueOut > 0.04) {
-    const len = 7.8 * pose.tongueOut;
-    const curl = pose.tongueCurl * 4.0;
-    ctx.save();
-    ctx.strokeStyle = '#DF5870';
-    ctx.lineWidth = 2.8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(9.4, 0.3);
-    ctx.quadraticCurveTo(9.4 + len * 0.6, 0.8 + curl * 0.4, 9.4 + len, 1.0 + curl);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255, 224, 232, 0.78)';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(10.0, 0.2);
-    ctx.quadraticCurveTo(9.8 + len * 0.55, 0.5 + curl * 0.35, 9.2 + len * 0.92, 0.6 + curl * 0.9);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Occiput speckles
-  if (pose.bellyRoll < 0.5 && morph.spotDensity > 0.2) {
-    ctx.fillStyle = rgb01ToCss(morph.spotRgb, morph.spotDensity > 0.55 ? 0.72 : 0.38);
-    ctx.beginPath();
-    ctx.arc(-3.6, -2.5, 0.95, 0, Math.PI * 2);
-    ctx.arc(-4.8, 1.6, 1.0, 0, Math.PI * 2);
-    ctx.arc(-1.8, 3.6, 0.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Subtle warm flush ONLY when happy (no permanent cartoon cheek blush)
-  if (pose.happyAmount > 0.15) {
-    ctx.fillStyle = rgb01ToCss(morph.blushRgb, Math.min(0.32, pose.happyAmount * 0.32));
-    ctx.beginPath();
-    ctx.ellipse(0.8, -5.2, 1.9, 1.15, 0, 0, Math.PI * 2);
-    ctx.ellipse(0.8, 5.2, 1.9, 1.15, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Recessed external ear openings behind jaw corners
-  ctx.fillStyle = 'rgba(30, 16, 10, 0.72)';
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.translate(-4.4, side * 5.05);
-    ctx.rotate(side * 0.55);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 0.9, 0.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Natural anatomical nostrils near snout tip
-  ctx.fillStyle = 'rgba(38, 20, 12, 0.72)';
-  ctx.beginPath();
-  ctx.arc(8.65, -1.48, 0.36, 0, Math.PI * 2);
-  ctx.arc(8.65, 1.48, 0.36, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Authentic angled Leopard Gecko eyes with dynamic vertical slit pupil
-  const irisLuma =
-    morph.irisRgb[0] * 0.299 + morph.irisRgb[1] * 0.587 + morph.irisRgb[2] * 0.114;
-  const isSolidEclipse = irisLuma < 0.16;
-
-  for (const side of [-1, 1]) {
-    const ex = 2.35;
-    const ey = side * 4.55;
-    const eyeTilt = side * 0.4;
-
-    ctx.save();
-    ctx.translate(ex, ey);
-    ctx.rotate(eyeTilt);
-
-    if (pose.sleeping) {
-      ctx.strokeStyle = '#3A1E10';
-      ctx.lineWidth = 1.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-2.1, -side * 0.25);
-      ctx.quadraticCurveTo(0, side * 0.95, 2.1, -side * 0.25);
-      ctx.stroke();
-    } else if (pose.happyAmount > 0.2) {
-      ctx.strokeStyle = '#381C0E';
-      ctx.lineWidth = 1.35;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-2.1, side * 0.6);
-      ctx.quadraticCurveTo(0.2, -side * 1.4, 2.1, side * 0.6);
-      ctx.stroke();
-    } else if (pose.bellyRoll > 0.52) {
-      ctx.fillStyle = '#F2EDE2';
-      ctx.beginPath();
-      ctx.arc(0, 0, 2.35, 0, Math.PI * 2);
-      ctx.fill();
-      const spin = pose.dizzyPhase * 12 * side;
-      ctx.fillStyle = '#261610';
-      ctx.beginPath();
-      ctx.arc(Math.cos(spin) * 0.9, Math.sin(spin) * 0.9, 1.05, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      const rx = behavior === 'head_tilt' ? 3.0 : 2.82;
-      const ry = behavior === 'head_tilt' ? 2.18 : 2.0;
-
-      // Textured eyelid rim
-      ctx.fillStyle = 'rgba(42, 24, 14, 0.78)';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx + 0.34, ry + 0.32, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = rgb01ToCss(morph.irisRgb);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      const px = pose.eyeLook.x * 0.42;
-      const py = pose.eyeLook.y * 0.42;
-      if (!isSolidEclipse) {
-        // Vertical nocturnal slit pupil (dilates wider when crouching or head-tilting)
-        const slitW =
-          behavior === 'crouch' ? 1.15 : behavior === 'head_tilt' ? 0.92 : 0.52;
-        ctx.fillStyle = rgb01ToCss(morph.pupilRgb);
-        ctx.beginPath();
-        ctx.ellipse(px, py, slitW, ry * 0.84, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Single crisp wet cornea catchlight
-      ctx.fillStyle = 'rgba(255, 253, 248, 0.92)';
-      ctx.beginPath();
-      ctx.ellipse(px - 0.65, py - 0.5, 0.55, 0.38, -0.3, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (pose.blinkClosed > 0.08) {
-        ctx.fillStyle = rgb01ToCss(headBase);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx + 0.4, (ry + 0.4) * pose.blinkClosed, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
   }
 
   ctx.restore();

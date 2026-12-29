@@ -66,7 +66,9 @@ export function renderProceduralSpriteSheet(
   canvas.width = maxFrames * fw;
   canvas.height = SPRITE_ROW_ORDER.length * fh;
 
-  const ctx = canvas.getContext('2d');
+  // This sheet is baked once and read back for PNG export. Keep its 50+
+  // clipped poses off the GPU used by the live preview.
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
   if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 

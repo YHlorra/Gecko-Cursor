@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Upload, RotateCcw } from 'lucide-react';
+import { Download, Upload, RotateCcw } from '../ui/icons';
 import {
   DEFAULT_SPRITE_MANIFEST,
   renderProceduralSpriteSheet,
@@ -59,10 +59,22 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
   const handleUploadPng = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 16 * 1024 * 1024 || file.type !== 'image/png') {
+      setUploadNotice('请选择不超过 16 MB 的 PNG 精灵图。');
+      return;
+    }
     const reader = new FileReader();
+    reader.onerror = () => setUploadNotice('读取图片失败，请重新选择。');
     reader.onload = () => {
       const img = new Image();
+      img.onerror = () => setUploadNotice('图片无法解码，请确认文件是有效的 PNG。');
       img.onload = () => {
+        if (img.naturalWidth % 6 || img.naturalHeight % 11 ||
+            img.naturalWidth < 192 || img.naturalHeight < 352 ||
+            img.naturalWidth * img.naturalHeight > 16 * 1024 * 1024) {
+          setUploadNotice('精灵图需要 6 列、11 行，每帧至少 32 × 32 像素，总面积最多 16 Mpx。');
+          return;
+        }
         const fw = Math.max(32, Math.floor(img.naturalWidth / 6));
         const fh = Math.max(32, Math.floor(img.naturalHeight / 11));
         const manifest: SpriteSheetManifest = {
@@ -89,7 +101,7 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
             </code>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
             <button
               type="button"
               onClick={handleExportPng}
@@ -116,7 +128,7 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/webp"
+              accept="image/png"
               onChange={handleUploadPng}
               className="hidden"
             />

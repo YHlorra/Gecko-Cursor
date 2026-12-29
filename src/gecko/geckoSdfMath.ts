@@ -25,6 +25,26 @@ export interface SdfGeckoRigFrame {
 export const SPINE_RADII = [4.65, 7.25, 7.95, 6.85, 4.95] as const;
 export const TAIL_RADII = [5.65, 6.3, 5.8, 4.3, 2.25] as const;
 
+export function jointHeightY(
+  idx: number,
+  standFactor: number,
+  happyLift: number,
+  crouchDrop: number,
+  headLift: number,
+): number {
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+  if (idx === 0) return mix(3.9, 8.3, standFactor) - crouchDrop * 0.4 + headLift * 0.72;
+  if (idx === 1) return mix(3.7, 6.4, standFactor) - crouchDrop * 0.45;
+  if (idx === 2) return mix(3.6, 5.8, standFactor) - crouchDrop * 0.50;
+  if (idx === 3) return mix(3.4, 5.4, standFactor) - crouchDrop * 0.45;
+  if (idx === 4) return mix(3.1, 5.0, standFactor) - crouchDrop * 0.35;
+  if (idx === 5) return mix(2.9, 5.2, standFactor) + happyLift * 0.25;
+  if (idx === 6) return mix(2.9, 6.4, standFactor) + happyLift * 0.55;
+  if (idx === 7) return mix(2.8, 8.5, standFactor) + happyLift * 0.90;
+  if (idx === 8) return mix(2.4, 11.2, standFactor) + happyLift * 1.25;
+  return mix(2.0, 13.6, standFactor) + happyLift * 1.55;
+}
+
 export function buildSdfRigFrame(pose: GeckoPose): SdfGeckoRigFrame {
   const bw = pose.bodyWidthScale;
   const joints: Vec2[] = [

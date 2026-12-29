@@ -1,6 +1,8 @@
-import { renderGeckoSdfSnapshot } from './geckoSdfRenderer';
+import scenery from '../ui/habitat.svg';
+import logo from '../../gecko-cursor/brand/logo.webp';
+import type { GeckoSdfEngine } from './geckoSdfRenderer';
 import { solveGeckoPose, type GeckoPose } from './kinematics';
-import { rgb01ToCss, type GeckoMorph } from './morphs';
+import { adoptionCode, rgb01ToCss, type GeckoMorph } from './morphs';
 import { drawExpressionOverlays, renderTangerineGecko } from './renderer';
 import { BEHAVIOR_CATALOG, type GeckoBehavior } from './stateMachine';
 
@@ -9,20 +11,21 @@ export interface StickerExportOptions {
   behavior: GeckoBehavior;
   morph: GeckoMorph;
   time: number;
-  geneSeed?: number;
+  geneSeed: number;
+  engine?: GeckoSdfEngine | null;
 }
 
 /**
  * Generates a crystal-clear 512x512 transparent-background WeChat / Telegram die-cut vinyl sticker PNG
  * using our 2.5D Smooth-Minimum SDF WebGL2 engine (gracefully falling back to crisp 2D vector if needed).
  */
-export function renderStickerDataUrl(opts: StickerExportOptions): string {
+export function renderSticker(opts: StickerExportOptions): HTMLCanvasElement {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) throw new Error('无法创建图片画布');
 
   ctx.clearRect(0, 0, size, size);
 
@@ -34,14 +37,14 @@ export function renderStickerDataUrl(opts: StickerExportOptions): string {
         : 0.78,
   };
 
-  const sdfShot = renderGeckoSdfSnapshot(
+  const sdfShot = opts.engine?.portrait(
     size,
     portraitPose,
     opts.behavior,
     opts.time,
     opts.morph,
-    opts.geneSeed ?? 1024,
-    0.72,
+    opts.geneSeed,
+    0.87,
   );
 
   if (sdfShot) {
@@ -57,10 +60,11 @@ export function renderStickerDataUrl(opts: StickerExportOptions): string {
       size * 0.53,
       size * 0.84,
       opts.morph,
+      opts.geneSeed,
     );
   }
 
-  return canvas.toDataURL('image/png');
+  return canvas;
 }
 
 export interface AdoptionCardOptions {
@@ -68,6 +72,7 @@ export interface AdoptionCardOptions {
   morph: GeckoMorph;
   geneSeed: number;
   behavior: GeckoBehavior;
+  engine?: GeckoSdfEngine | null;
   pose?: GeckoPose;
   time?: number;
 }
@@ -77,14 +82,24 @@ export interface AdoptionCardOptions {
  * Adoption Certificate poster PNG, 100% offline with zero external fonts or images, featuring
  * the live 2.5D SDF vinyl-die-cut gecko portrait!
  */
-export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
+function localArtwork(url: string): Promise<HTMLImageElement | null> {
+  return new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
+export async function renderAdoptionCard(opts: AdoptionCardOptions): Promise<HTMLCanvasElement> {
+  const [landscape, mark] = await Promise.all([localArtwork(scenery), localArtwork(logo)]);
   const W = 900;
   const H = 1200;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) throw new Error('无法创建图片画布');
 
   const { morph, petName, geneSeed, behavior } = opts;
   const time = opts.time ?? 1.2;
@@ -112,16 +127,15 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
   roundRect(ctx, 36, 36, W - 72, H - 72, 32);
   ctx.stroke();
 
-  // Header metadata row (clean editorial typography, zero candy pills)
-  ctx.fillStyle = '#8C7A68';
-  ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  if (mark) ctx.drawImage(mark, 65, 51, 72, 72);
+  ctx.fillStyle = '#3E2B1D';
+  ctx.font = 'bold 32px "Trebuchet MS", "Segoe UI", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('电子爬宠领养证  ·  GECKO CURSOR', 76, 102);
-
+  ctx.fillText('Gecko Cursor', mark ? 142 : 76, 99);
   ctx.textAlign = 'right';
-  ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = '#C9520B';
-  ctx.fillText(`NO.${String(geneSeed).padStart(4, '0')}`, W - 76, 102);
+  ctx.font = '600 25px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = '#B04E12';
+  ctx.fillText('领养证   /   ' + adoptionCode(morph.id, geneSeed), W - 76, 99);
 
   // Divider hairline
   ctx.strokeStyle = '#E6DDD0';
@@ -149,30 +163,7 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
   ctx.stroke();
   ctx.clip();
 
-  // Fine studio mat dots inside polaroid frame
-  ctx.fillStyle = 'rgba(168, 146, 120, 0.22)';
-  for (let y = stageY + 24; y < stageY + stageH - 16; y += 22) {
-    for (let x = stageX + 24; x < stageX + stageW - 16; x += 22) {
-      ctx.beginPath();
-      ctx.arc(x, y, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Soft warm ambient halo behind gecko
-  const glow = ctx.createRadialGradient(
-    W * 0.5,
-    stageY + stageH * 0.52,
-    40,
-    W * 0.5,
-    stageY + stageH * 0.52,
-    330,
-  );
-  glow.addColorStop(0, rgb01ToCss(morph.torsoStartRgb, 0.22));
-  glow.addColorStop(0.6, 'rgba(255, 248, 236, 0.28)');
-  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(stageX, stageY, stageW, stageH);
+  if (landscape) ctx.drawImage(landscape, stageX, stageY, stageW, stageH);
 
   // Draw crisp high-resolution 2.5D SDF gecko portrait (with 2D fallback)
   const pose =
@@ -196,14 +187,14 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
   };
 
   const sdfSize = 580;
-  const sdfShot = renderGeckoSdfSnapshot(
+  const sdfShot = opts.engine?.portrait(
     sdfSize,
     portraitPose,
     behavior,
     time,
     morph,
     geneSeed,
-    0.72,
+    0.92,
   );
 
   if (sdfShot) {
@@ -225,8 +216,8 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
       stageY + stageH * 0.54,
       540,
       morph,
+      geneSeed,
     );
-    drawExpressionOverlays(ctx, behavior, time, W * 0.5, stageY + stageH * 0.54, 4.2);
   }
   ctx.restore();
 
@@ -234,7 +225,7 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#1C1917';
   ctx.font = '700 56px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(petName || '小蜜橘', 76, 782);
+  ctx.fillText(petName || morph.name, 76, 782, 742);
 
   ctx.fillStyle = '#C9520B';
   ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
@@ -270,7 +261,7 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
 
     ctx.fillStyle = '#1C1917';
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(st.value, bx + 22, statsY + 86);
+    ctx.fillText(st.value, bx + 22, statsY + 86, colW - 44);
   });
 
   // Footer attribution strip
@@ -284,7 +275,7 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
   ctx.fillStyle = '#78716C';
   ctx.font = '500 21px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('小红书小工具 · 开源 Rust 桌面光标小宠物', 76, 1130);
+  ctx.fillText('Eublepharis macularius    /    豹纹守宫', 76, 1130);
 
   // Color swatch dots representing the morph gene
   const swatches = [
@@ -303,7 +294,7 @@ export function renderAdoptionCardDataUrl(opts: AdoptionCardOptions): string {
     ctx.stroke();
   });
 
-  return canvas.toDataURL('image/png');
+  return canvas;
 }
 
 function roundRect(
@@ -321,4 +312,38 @@ function roundRect(
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+export type Picture = 'card' | 'sticker';
+export type Capture = (format: Picture) => Promise<string>;
+
+function encode(canvas: HTMLCanvasElement): Promise<string> {
+  if (!canvas.toBlob) return Promise.resolve(canvas.toDataURL('image/png'));
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (!blob) return reject(new Error('图片编码失败'));
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    }, 'image/png');
+  });
+}
+
+// One immutable pose per open dialog. Retain only pictures the user actually asks for.
+export function capturePose(opts: StickerExportOptions & { petName: string }): Capture {
+  const cache: Partial<Record<Picture, Promise<string>>> = {};
+  return format => {
+    const hit = cache[format];
+    if (hit) return hit;
+    const result = Promise.resolve().then(async () => {
+      const canvas = format === 'card' ? await renderAdoptionCard(opts) : renderSticker(opts);
+      return encode(canvas);
+    }).catch(error => {
+      delete cache[format];
+      throw error;
+    });
+    cache[format] = result;
+    return result;
+  };
 }

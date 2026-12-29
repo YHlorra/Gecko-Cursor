@@ -1,51 +1,97 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import fs from 'fs';
-import path from 'path';
-import {defineConfig} from 'vite';
+import { readFileSync } from 'node:fs';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {defineConfig, type Plugin} from 'vite';
 
-export default defineConfig(() => {
+function thirdPartyNotices(standalone: boolean): Plugin {
+  const fileName = 'THIRD_PARTY_NOTICES.txt';
+  return {
+    name: 'gecko-notices',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const source = readFileSync(fileName, 'utf8');
+      if (!standalone) {
+        this.emitFile({type: 'asset', fileName, source});
+        return;
+      }
+      // Single-file distributions retain the license text without external links.
+      const text = source.replace(/^Source: .+$/gm, '').replace(/ \(https?:\/\/[^)]+\)/g, '');
+      for (const entry of Object.values(bundle)) {
+        if (entry.type === 'chunk' && entry.isEntry) entry.code += '\n/*!\n' + text + '\n*/\n';
+      }
+    },
+  };
+}
+
+// Only icons imported by the current entry are rendered. Freeze the named
+// outline components at rest instead of shipping the hover engine on mobile.
+function staticKubai(): Plugin {
+  const prefix = 'kubai-icons-react/line/icons/';
+  return {
+    name: 'gecko-static-kubai',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id.startsWith(prefix)) return '\0' + id;
+    },
+    async load(id) {
+      if (!id.startsWith('\0' + prefix)) return;
+      const name = id.slice(1 + prefix.length);
+      if (!/^[a-z0-9-]+$/.test(name)) throw new Error('Invalid Kubai icon name');
+      const {default: Icon} = await import(id.slice(1));
+      const svg = renderToStaticMarkup(createElement(Icon, {trigger: 'none'}));
+      if (!svg.includes('viewBox="0 0 24 24"')) throw new Error('Unexpected icon geometry: ' + name);
+      const inner = svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'))
+        .replace(/ data-l="[^"]*"/g, '');
+      return [
+        "import {staticOutline} from '/src/ui/staticOutline';",
+        'export default /*#__PURE__*/ staticOutline(' + JSON.stringify(name) + ',' + JSON.stringify(inner) + ');',
+      ].join('\n');
+    },
+  };
+}
+
+// Keep readable shader sources in the project. Drop GLSL line comments and
+// redundant spaces in the two shader literals only, preserving preprocessor lines.
+function compactShaders(): Plugin {
+  return {
+    name: 'gecko-compact-shaders',
+    apply: 'build',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!id.endsWith('/geckoSdfRenderer.ts')) return;
+      return source.replace(/`#version 300 es[^`]*`/g, shader =>
+        shader.replace(/\/\/[^\n]*/g, '').replace(/[ \t]+/g, ' ')
+          .replace(/ *([=;,{}()\[\]]) */g, '$1').replace(/\n\s*\n/g, '\n'));
+    },
+  };
+}
+
+export default defineConfig(({mode}) => {
+  const mini = mode === 'minitool';
+  const portable = mode === 'portable';
   return {
     base: './',
-    plugins: [
-      react(),
-      tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
+    plugins: [staticKubai(), compactShaders(), thirdPartyNotices(mini || portable), react(), !mini && tailwindcss()],
+    resolve: {dedupe: ['react', 'react-dom']},
+    server: {
+      hmr: process.env.DISABLE_HMR !== 'true',
+      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    ...(mini || portable) && {
+      publicDir: false,
+      define: {'process.env.NODE_ENV': '"production"'},
+      build: {
+        outDir: mini ? 'artifacts/minitool' : '.work/portable',
+        rolldownOptions: {output: {codeSplitting: false}},
+        target: ['es2017', 'chrome61'],
+        cssTarget: 'chrome61',
+        lib: {
+          entry: mini ? 'src/minitool.tsx' : 'src/main.tsx', name: 'GeckoCursor', formats: ['iife'] as ['iife'],
+          fileName: () => 'app.js', cssFileName: 'app',
         },
       },
-    ],
-    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
-    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
-    optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
-    },
-    resolve: {
-      dedupe: ['react', 'react-dom'],
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
-    },
-    server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
 });

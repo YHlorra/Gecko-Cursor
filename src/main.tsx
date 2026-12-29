@@ -1,5 +1,8 @@
 import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
+import App from './App';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+if (new URLSearchParams(location.search).get('mode')?.match(/^(obs|overlay)$/)) {
+  document.documentElement.classList.add('obs');
+}
+createRoot(document.getElementById('root')!).render(<App/>);

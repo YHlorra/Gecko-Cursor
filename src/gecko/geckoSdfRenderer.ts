@@ -1,4 +1,4 @@
-import { buildSdfRigFrame } from './geckoSdfMath';
+import { buildSdfRigFrame, jointHeightY } from './geckoSdfMath';
 import {
   RENDER_PERF_PARAMS,
   RIM_STYLE_PRESETS,
@@ -9,12 +9,6 @@ import type { GeckoMorph } from './morphs';
 import type { GeckoBehavior } from './stateMachine';
 
 export type RimStyle = 'soft' | 'none' | 'sticker';
-
-export interface GeckoSdfEngineOptions {
-  preserveDrawingBuffer?: boolean;
-  /** When true, keeps canvas pinned to explicit resize(w, h) dimensions (used for offscreen PNG snapshots) */
-  fixedCanvas?: boolean;
-}
 
 const VERT_SRC = `#version 300 es
 precision highp float;
@@ -294,11 +288,12 @@ float mapLimbs3D(vec3 p, bool withToes) {
   return d;
 }
 
-vec2 mapScene(vec3 p) {
+// The surface trace includes eyes and toes. Normal samples use the smooth skin.
+vec2 mapScene(vec3 p, bool surface) {
   float dBody = mapTorsoTailDist(p);
   vec3 hp = uHeadInvMat * (p - uHeadOrg);
   float dHead = mapHead3D(hp);
-  float dLimb = mapLimbs3D(p, true);
+  float dLimb = mapLimbs3D(p, surface);
 
   float dBodyHead = smin(dBody, dHead, 1.85);
   float d = smin(dBodyHead, dLimb, 1.15);
@@ -310,7 +305,7 @@ vec2 mapScene(vec3 p) {
     mat = MAT_LIMB;
   }
 
-  if (uFlags.x < 0.5 && uExpr.w <= 0.25) {
+  if (surface && uFlags.x < 0.5 && uExpr.w <= 0.25) {
     vec2 dEyes = mapEyes3D(hp);
     if (dEyes.x < d) { d = dEyes.x; mat = MAT_EYE_L; }
     if (dEyes.y < d) { d = dEyes.y; mat = MAT_EYE_R; }
@@ -322,30 +317,6 @@ vec2 mapScene(vec3 p) {
   }
 
   return vec2(d, mat);
-}
-
-// Fast scene distance for tetrahedral normal (skips fine toes for 2x faster shading!)
-float mapSceneFast(vec3 p) {
-  float dBody = mapTorsoTailDist(p);
-  vec3 hp = uHeadInvMat * (p - uHeadOrg);
-  float dHead = mapHead3D(hp);
-  float dLimb = mapLimbs3D(p, false);
-  float d = smin(smin(dBody, dHead, 1.85), dLimb, 1.15);
-  if (uExpr.x > 0.03) {
-    d = min(d, mapTongue3D(hp));
-  }
-  return d;
-}
-
-vec3 calcNormalFast(vec3 p) {
-  const float e = 0.20;
-  const vec2 k = vec2(1.0, -1.0);
-  return normalize(
-    k.xyy * mapSceneFast(p + k.xyy * e) +
-    k.yyx * mapSceneFast(p + k.yyx * e) +
-    k.yxy * mapSceneFast(p + k.yxy * e) +
-    k.xxx * mapSceneFast(p + k.xxx * e)
-  );
 }
 
 float sampleCleanSpots(vec2 uv, float density) {
@@ -442,24 +413,39 @@ void main() {
   float tStart = max(0.0, -bProj - sqrtDisc);
   float tEnd = -bProj + sqrtDisc;
 
-  // Fast 20-step relaxed sphere-tracing with early escape
+  // One call site for the scene keeps drivers from inlining the full gecko
+  // again for each of the four normal samples in each material branch.
+  const int traceSteps = 20;
+  const int normalSamples = 4;
+  const vec2 k = vec2(1.0, -1.0);
+  const vec3 directions[4] = vec3[4](k.xyy, k.yyx, k.yxy, k.xxx);
+  vec3 gradient = vec3(0.0);
+  int sampleIndex = 0;
   float t = tStart;
   float minDist = 1e5;
   float hitMat = 0.0;
   bool hit = false;
 
-  for (int i = 0; i < 20; i++) {
-    vec3 p = ro + rd * t;
-    vec2 res = mapScene(p);
+  for (int i = 0; i < traceSteps + normalSamples; i++) {
+    vec3 dir = hit ? directions[sampleIndex] : vec3(0.0);
+    vec2 res = mapScene(ro + rd * t + dir * 0.20, !hit);
+    if (hit) {
+      // Freeze t at the hit and accumulate the tetrahedral gradient.
+      gradient += dir * res.x;
+      if (++sampleIndex == normalSamples) break;
+      continue;
+    }
     float d = res.x;
     minDist = min(minDist, d);
     if (d < 0.16) {
       hit = true;
       hitMat = res.y;
-      break;
+      // Eyes already have an analytic sphere normal.
+      if (hitMat == MAT_EYE_L || hitMat == MAT_EYE_R) break;
+      continue;
     }
     t += max(d * 1.02, 0.28);
-    if (t > tEnd) break;
+    if (t > tEnd || i + 1 == traceSteps) break;
   }
 
   // Selectable rim outline: 'none' (0), 'soft' warm cream (1.42u), or 'sticker' crisp white (2.25u)
@@ -543,14 +529,14 @@ void main() {
     float corneaSpec = pow(max(dot(N, Hkey), 0.0), 42.0) * 0.28;
     lit = eyeCol * (0.86 + 0.16 * ndl) + vec3(0.99, 0.98, 0.95) * corneaSpec;
   } else if (hitMat == MAT_TONGUE) {
-    vec3 Nlocal = calcNormalFast(pHit);
+    vec3 Nlocal = normalize(gradient);
     vec3 N = normalize(transpose(uWorldToLocal) * Nlocal);
     float ndlSoft = smoothstep(-0.35, 0.92, dot(N, Lkey));
     vec3 pink = mix(vec3(0.92, 0.48, 0.56), vec3(0.97, 0.65, 0.71), ndlSoft);
     float wet = pow(max(dot(N, Hkey), 0.0), 22.0) * 0.22;
     lit = pink + vec3(1.0, 0.95, 0.96) * wet;
   } else {
-    vec3 Nlocal = calcNormalFast(pHit);
+    vec3 Nlocal = normalize(gradient);
     vec3 N = normalize(transpose(uWorldToLocal) * Nlocal);
     float ndlSoft = smoothstep(-0.35, 0.92, dot(N, Lkey));
     float fillDiff = clamp(dot(N, Lfill) * 0.5 + 0.5, 0.0, 1.0);
@@ -661,20 +647,12 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
   if (!shader) throw new Error('Failed to create shader');
   gl.shaderSource(shader, src);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(shader) ?? 'unknown shader error';
-    gl.deleteShader(shader);
-    throw new Error(`Shader compile error: ${info}`);
-  }
+  // LINK_STATUS validates both shaders. Reading COMPILE_STATUS here would stall.
   return shader;
 }
 
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
+function detectSoftwareWebGL(gl: WebGL2RenderingContext): boolean {
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = ext
       ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
@@ -866,33 +844,12 @@ function buildHeadInvMat3(yaw: number, pitch: number, roll: number, out: Float32
   }
 }
 
-function jointHeightY(
-  idx: number,
-  standFactor: number,
-  happyLift: number,
-  crouchDrop: number,
-  headLift: number,
-): number {
-  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-  if (idx === 0) return mix(3.9, 8.3, standFactor) - crouchDrop * 0.4 + headLift * 0.72;
-  if (idx === 1) return mix(3.7, 6.4, standFactor) - crouchDrop * 0.45;
-  if (idx === 2) return mix(3.6, 5.8, standFactor) - crouchDrop * 0.50;
-  if (idx === 3) return mix(3.4, 5.4, standFactor) - crouchDrop * 0.45;
-  if (idx === 4) return mix(3.1, 5.0, standFactor) - crouchDrop * 0.35;
-  if (idx === 5) return mix(2.9, 5.2, standFactor) + happyLift * 0.25;
-  if (idx === 6) return mix(2.9, 6.4, standFactor) + happyLift * 0.55;
-  if (idx === 7) return mix(2.8, 8.5, standFactor) + happyLift * 0.90;
-  if (idx === 8) return mix(2.4, 11.2, standFactor) + happyLift * 1.25;
-  return mix(2.0, 13.6, standFactor) + happyLift * 1.55;
-}
-
 export class GeckoSdfEngine {
   readonly canvas: HTMLCanvasElement;
   readonly isSoftwareGl: boolean;
-  private readonly fixedCanvas: boolean;
   private readonly gl: WebGL2RenderingContext;
-  private readonly program: WebGLProgram;
-  private readonly vao: WebGLVertexArrayObject | null;
+  private program!: WebGLProgram;
+  private vao: WebGLVertexArrayObject | null = null;
   private readonly uLoc: Record<string, WebGLUniformLocation | null> = {};
 
   private readonly jointPosBuf = new Float32Array(10 * 4);
@@ -913,24 +870,19 @@ export class GeckoSdfEngine {
   private headRollSmooth = 0;
   private climbTiltSmooth = 0;
   private hasInitHead = false;
-  private contextLost = false;
+  private poll = 0;
+  private disposed = false;
+  private linked = false;
+  get ready() { return this.linked && !this.disposed; }
 
-  constructor(container: HTMLElement, options: GeckoSdfEngineOptions = {}) {
-    this.isSoftwareGl = detectSoftwareWebGL();
-    this.fixedCanvas = options.fixedCanvas ?? false;
+  constructor(container: HTMLElement, private onStatus: (status: 'ready' | 'lost' | 'error') => void) {
     this.canvas = document.createElement('canvas');
     this.canvas.style.display = 'block';
     this.canvas.style.pointerEvents = 'none';
-    if (this.fixedCanvas) {
-      this.canvas.style.width = '100%';
-      this.canvas.style.height = '100%';
-    } else {
-      // Compact GPU-composited local sprite canvas — eliminates 92%+ wasted full-screen pixels!
-      this.canvas.style.position = 'absolute';
-      this.canvas.style.left = '0';
-      this.canvas.style.top = '0';
-      this.canvas.style.willChange = 'transform';
-    }
+    this.canvas.style.position = 'absolute';
+    this.canvas.style.left = '0';
+    this.canvas.style.top = '0';
+    this.canvas.style.willChange = 'transform';
     this.canvas.setAttribute('data-testid', 'gecko-sdf-canvas');
 
     const gl = this.canvas.getContext('webgl2', {
@@ -939,14 +891,48 @@ export class GeckoSdfEngine {
       depth: false,
       stencil: false,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
-      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+      powerPreference: 'default',
     });
     if (!gl) {
       throw new Error('WebGL2 unavailable');
     }
     this.gl = gl;
+    this.isSoftwareGl = detectSoftwareWebGL(gl);
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    container.appendChild(this.canvas);
+    this.startLink();
+  }
 
+  private startLink() {
+    const gl = this.gl;
+    try {
+      const parallel = gl.getExtension('KHR_parallel_shader_compile');
+      this.program = this.linkProgram(gl);
+      const check = () => {
+        this.poll = 0;
+        if (this.disposed || gl.isContextLost()) return;
+        if (parallel && !gl.getProgramParameter(this.program, parallel.COMPLETION_STATUS_KHR)) {
+          this.poll = requestAnimationFrame(check);
+          return;
+        }
+        if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
+          console.warn('Gecko Cursor: 3D unavailable', gl.getProgramInfoLog(this.program));
+          this.onStatus('error');
+          return;
+        }
+        this.bindResources();
+        this.linked = true;
+        this.onStatus('ready');
+      };
+      this.poll = requestAnimationFrame(check);
+    } catch {
+      this.onStatus('error');
+    }
+  }
+
+  private linkProgram(gl: WebGL2RenderingContext) {
     const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
     const prog = gl.createProgram();
@@ -956,12 +942,12 @@ export class GeckoSdfEngine {
     gl.linkProgram(prog);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const info = gl.getProgramInfoLog(prog) ?? 'unknown link error';
-      gl.deleteProgram(prog);
-      throw new Error(`SDF program link failed: ${info}`);
-    }
-    this.program = prog;
+    return prog;
+  }
+
+  private bindResources() {
+    const gl = this.gl;
+    const prog = this.program;
     this.vao = gl.createVertexArray();
 
     const names = [
@@ -1007,28 +993,26 @@ export class GeckoSdfEngine {
     gl.disable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
 
-    this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
-    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
-    container.appendChild(this.canvas);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
   }
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
-    this.contextLost = true;
+    cancelAnimationFrame(this.poll);
+    this.linked = false;
+    this.vao = null;
+    this.canvas.style.visibility = 'hidden';
+    this.onStatus('lost');
   };
 
   private handleContextRestored = () => {
-    this.contextLost = false;
+    // Old programs, vertex arrays and every uniform location become invalid.
+    if (!this.disposed) this.startLink();
   };
 
   resize(width: number, height: number): void {
-    const w = Math.max(1, Math.round(width));
-    const h = Math.max(1, Math.round(height));
-    this.stageWidth = w;
-    this.stageHeight = h;
-    if (this.fixedCanvas) {
-      this.syncCanvasBacking(w, h, this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    }
+    this.stageWidth = Math.max(1, Math.round(width));
+    this.stageHeight = Math.max(1, Math.round(height));
   }
 
   private syncCanvasBacking(cssW: number, cssH: number, targetDpr: number): void {
@@ -1046,10 +1030,8 @@ export class GeckoSdfEngine {
     this.boxW = cssW;
     this.boxH = cssH;
     this.dpr = targetDpr;
-    if (!this.fixedCanvas) {
-      this.canvas.style.width = `${cssW}px`;
-      this.canvas.style.height = `${cssH}px`;
-    }
+    this.canvas.style.width = `${cssW}px`;
+    this.canvas.style.height = `${cssH}px`;
     this.canvas.width = bw;
     this.canvas.height = bh;
     this.gl.viewport(0, 0, bw, bh);
@@ -1070,8 +1052,8 @@ export class GeckoSdfEngine {
     opacity = 1.0,
     rimStyle: RimStyle = 'soft',
   ): void {
-    if (this.contextLost) return;
-    const gl = this.gl;
+    if (!this.ready) return;
+    this.canvas.style.visibility = 'visible';
 
     const targetCloseup = closeupMode ? 1 : 0;
     const damp = 1 - Math.exp(-7.5 * Math.min(0.08, dtSec));
@@ -1099,40 +1081,43 @@ export class GeckoSdfEngine {
     const drawY = petY * (1 - this.closeupBlend) + this.stageHeight * 0.51 * this.closeupBlend;
     const baseScale = (sizePx / 92) * (1 + this.closeupBlend * 1.32);
 
-    let centerPxX: number;
-    let centerPxY: number;
+    const q = RENDER_PERF_PARAMS.localSpriteQuantizePx;
+    const rawBox = Math.ceil((RENDER_PERF_PARAMS.scaleToBoxFactor * baseScale) / q) * q;
+    const boxCss = clamp(
+      rawBox,
+      RENDER_PERF_PARAMS.minBoxCss,
+      Math.min(RENDER_PERF_PARAMS.maxBoxCss, Math.max(this.stageWidth, this.stageHeight)),
+    );
+    const targetDpr = this.isSoftwareGl
+      ? 1
+      : Math.min(
+          window.devicePixelRatio || 1,
+          this.closeupBlend > 0.2
+            ? RENDER_PERF_PARAMS.closeupDprCap
+            : RENDER_PERF_PARAMS.roamingDprCap,
+        );
+    this.syncCanvasBacking(boxCss, boxCss, targetDpr);
 
-    if (this.fixedCanvas) {
-      centerPxX = drawX * this.dpr;
-      centerPxY = drawY * this.dpr;
-    } else {
-      // Tight local sprite box around gecko — quantized from RENDER_PERF_PARAMS so resizing NEVER happens per frame!
-      const q = RENDER_PERF_PARAMS.localSpriteQuantizePx;
-      const rawBox = Math.ceil((RENDER_PERF_PARAMS.scaleToBoxFactor * baseScale) / q) * q;
-      const boxCss = clamp(
-        rawBox,
-        RENDER_PERF_PARAMS.minBoxCss,
-        Math.min(RENDER_PERF_PARAMS.maxBoxCss, Math.max(this.stageWidth, this.stageHeight)),
-      );
-      const targetDpr = this.isSoftwareGl
-        ? 1
-        : Math.min(
-            window.devicePixelRatio || 1,
-            this.closeupBlend > 0.2
-              ? RENDER_PERF_PARAMS.closeupDprCap
-              : RENDER_PERF_PARAMS.roamingDprCap,
-          );
-      this.syncCanvasBacking(boxCss, boxCss, targetDpr);
+    const leftCss = Math.round(drawX - boxCss * 0.5);
+    const topCss = Math.round(drawY - boxCss * 0.5);
+    this.canvas.style.transform = `translate3d(${leftCss}px, ${topCss}px, 0)`;
 
-      const leftCss = Math.round(drawX - boxCss * 0.5);
-      const topCss = Math.round(drawY - boxCss * 0.5);
-      this.canvas.style.transform = `translate3d(${leftCss}px, ${topCss}px, 0)`;
+    // Preserve exact subpixel pet center inside the local sprite box!
+    const centerPxX = (drawX - leftCss) * this.dpr;
+    const centerPxY = (drawY - topCss) * this.dpr;
 
-      // Preserve exact subpixel pet center inside the local sprite box!
-      centerPxX = (drawX - leftCss) * this.dpr;
-      centerPxY = (drawY - topCss) * this.dpr;
-    }
+    this.draw(pose, behavior, morph, geneSeed, time, rimStyle, opacity,
+      this.canvas.width, this.canvas.height, centerPxX, centerPxY, baseScale * this.dpr);
+  }
 
+  private draw(
+    pose: GeckoPose, behavior: GeckoBehavior, morph: GeckoMorph, geneSeed: number,
+    time: number, rimStyle: RimStyle, opacity: number, width: number, height: number,
+    centerPxX: number, centerPxY: number, scale: number,
+    head?: ReturnType<typeof computeHeadLook3D>,
+  ) {
+    const gl = this.gl;
+    const pitch = head?.pitch ?? this.headPitchSmooth;
     // --- CPU PRECOMPUTATION OF ALL 3D RIG CONSTANTS (ONCE PER FRAME) ---
     const isSleeping = pose.sleeping ? 1 : 0;
     const isCrouch = behavior === 'crouch' || behavior === 'drag_tug' ? 1 : 0;
@@ -1140,7 +1125,7 @@ export class GeckoSdfEngine {
     const standFactor = 1.0 - Math.max(isSleeping * 0.88, isCrouch * 0.52);
     const happyLift = pose.happyAmount * 2.0;
     const crouchDrop = isCrouch * 1.4;
-    const headLift = Math.max(0, this.headPitchSmooth) * 2.4;
+    const headLift = Math.max(0, pitch) * 2.4;
 
     const rigFrame = buildSdfRigFrame(pose);
     for (let i = 0; i < 10; i++) {
@@ -1174,17 +1159,17 @@ export class GeckoSdfEngine {
       this.limbFtBuf[idx + 3] = lm.baseAngle;
     }
 
-    const headOrgY = 4.4 + (9.6 - 4.4) * standFactor - isCrouch * 1.1 + this.headPitchSmooth * 3.0;
+    const headOrgY = 4.4 + (9.6 - 4.4) * standFactor - isCrouch * 1.1 + pitch * 3.0;
     buildWorldToLocalMat3(
       pose.globalRotation,
-      this.climbTiltSmooth,
+      head?.climbTilt ?? this.climbTiltSmooth,
       pose.bellyRoll,
       this.worldToLocalBuf,
     );
     buildHeadInvMat3(
-      this.headYawSmooth,
-      this.headPitchSmooth,
-      this.headRollSmooth,
+      head?.yaw ?? this.headYawSmooth,
+      pitch,
+      head?.roll ?? this.headRollSmooth,
       this.headInvBuf,
     );
 
@@ -1192,9 +1177,9 @@ export class GeckoSdfEngine {
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
 
-    gl.uniform2f(this.uLoc.uResolution, this.canvas.width, this.canvas.height);
+    gl.uniform2f(this.uLoc.uResolution, width, height);
     gl.uniform2f(this.uLoc.uPetCenter, centerPxX, centerPxY);
-    gl.uniform1f(this.uLoc.uScale, baseScale * this.dpr);
+    gl.uniform1f(this.uLoc.uScale, scale);
     gl.uniform1f(this.uLoc.uTime, time);
     gl.uniform1f(this.uLoc.uSeed, geneSeed);
     gl.uniform1f(this.uLoc.uOpacity, clamp(opacity, 0.1, 1.0));
@@ -1254,8 +1239,49 @@ export class GeckoSdfEngine {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  /** Use the live program and a temporary render target. Never resize the stage for an export. */
+  portrait(size: number, pose: GeckoPose, behavior: GeckoBehavior, time: number,
+           morph: GeckoMorph, seed: number, fraction: number): HTMLCanvasElement | null {
+    if (!this.ready) return null;
+    const gl = this.gl;
+    const target = gl.createFramebuffer();
+    const pixels = gl.createRenderbuffer();
+    try {
+      if (!target || !pixels) return null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, pixels);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, size, size);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, pixels);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+      gl.viewport(0, 0, size, size);
+      this.draw(pose, behavior, morph, seed, time, 'sticker', 1, size, size,
+        size * 0.5, size * 0.54, size * fraction / 92, computeHeadLook3D(pose, behavior));
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const rgba = new Uint8Array(size * size * 4);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return null;
+      const image = ctx.createImageData(size, size);
+      const row = size * 4;
+      for (let y = 0; y < size; y++) {
+        image.data.set(rgba.subarray(y * row, (y + 1) * row), (size - y - 1) * row);
+      }
+      ctx.putImageData(image, 0, 0);
+      return canvas;
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+      gl.deleteRenderbuffer(pixels);
+      gl.deleteFramebuffer(target);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
+  }
+
   clear(): void {
-    if (this.contextLost) return;
+    this.canvas.style.visibility = 'hidden';
+    if (!this.ready) return;
     this.gl.clear(this.gl.COLOR_BUFFER_BIT);
   }
 
@@ -1263,13 +1289,14 @@ export class GeckoSdfEngine {
     let timerId = 0;
     let cancelled = false;
     const gl = this.gl;
-    const sync =
+    let sync =
       typeof gl.fenceSync === 'function' ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
     if (sync) {
       gl.flush();
       const poll = () => {
-        if (cancelled) {
-          gl.deleteSync(sync);
+        if (cancelled || !sync) return;
+        if (!this.ready || gl.isContextLost()) {
+          cb();
           return;
         }
         const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
@@ -1277,6 +1304,7 @@ export class GeckoSdfEngine {
           timerId = window.setTimeout(poll, 5);
         } else {
           gl.deleteSync(sync);
+          sync = null;
           timerId = window.setTimeout(cb, Math.max(45, minDelayMs));
         }
       };
@@ -1289,7 +1317,7 @@ export class GeckoSdfEngine {
       cancel: () => {
         cancelled = true;
         window.clearTimeout(timerId);
-        if (sync) {
+        if (sync && this.ready && !gl.isContextLost()) {
           try {
             gl.deleteSync(sync);
           } catch {
@@ -1301,63 +1329,15 @@ export class GeckoSdfEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.poll);
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     if (this.vao) this.gl.deleteVertexArray(this.vao);
-    this.gl.deleteProgram(this.program);
+    if (this.program && !this.gl.isContextLost()) this.gl.deleteProgram(this.program);
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     if (this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);
     }
-  }
-}
-
-let sharedSnapshotEngine: GeckoSdfEngine | null = null;
-let sharedSnapshotHost: HTMLDivElement | null = null;
-let snapshotInitFailed = false;
-
-/**
- * Renders a crisp transparent 3D raymarched SDF gecko portrait onto a reusable offscreen WebGL2 canvas
- * for WeChat Stickers and Xiaohongshu Adoption Cards (zero WebGL context leaks).
- */
-export function renderGeckoSdfSnapshot(
-  canvasSize: number,
-  pose: GeckoPose,
-  behavior: GeckoBehavior,
-  time: number,
-  morph: GeckoMorph,
-  geneSeed = 1024,
-  petScaleFraction = 0.72,
-  rimStyle: RimStyle = 'sticker',
-): HTMLCanvasElement | null {
-  if (snapshotInitFailed || typeof document === 'undefined') return null;
-  try {
-    if (!sharedSnapshotEngine) {
-      sharedSnapshotHost = document.createElement('div');
-      sharedSnapshotEngine = new GeckoSdfEngine(sharedSnapshotHost, {
-        preserveDrawingBuffer: true,
-        fixedCanvas: true,
-      });
-    }
-    sharedSnapshotEngine.resize(canvasSize, canvasSize);
-    sharedSnapshotEngine.renderFrame(
-      pose,
-      behavior,
-      morph,
-      geneSeed,
-      time,
-      canvasSize * 0.5,
-      canvasSize * 0.54,
-      canvasSize * petScaleFraction,
-      false,
-      0.016,
-      true,
-      1.0,
-      rimStyle,
-    );
-    return sharedSnapshotEngine.canvas;
-  } catch {
-    snapshotInitFailed = true;
-    return null;
   }
 }

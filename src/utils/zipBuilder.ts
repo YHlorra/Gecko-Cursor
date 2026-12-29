@@ -24,9 +24,9 @@ export function crc32(data: Uint8Array): number {
 }
 
 /**
- * Builds a valid uncompressed (Store) PKZIP archive in pure TypeScript with zero dependencies.
+ * Build a ZIP. Pass a raw DEFLATE encoder to compress the package.
  */
-export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
+export function buildZipArchive(entries: ZipEntryInput[], deflate?: (data: Uint8Array) => Uint8Array): Uint8Array {
   const encoder = new TextEncoder();
   const localChunks: Uint8Array[] = [];
   const centralChunks: Uint8Array[] = [];
@@ -36,6 +36,7 @@ export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
     const nameBytes = encoder.encode(entry.path.replace(/^\/+/, ''));
     const dataBytes =
       typeof entry.content === 'string' ? encoder.encode(entry.content) : entry.content;
+    const payload = deflate ? deflate(dataBytes) : dataBytes;
     const checksum = crc32(dataBytes);
     const size = dataBytes.length;
 
@@ -45,17 +46,17 @@ export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
     lv.setUint32(0, 0x04034b50, true); // Local file header signature
     lv.setUint16(4, 20, true); // Version needed to extract (2.0)
     lv.setUint16(6, 0x0800, true); // General purpose flag (UTF-8)
-    lv.setUint16(8, 0, true); // Compression method: 0 (store)
+    lv.setUint16(8, deflate ? 8 : 0, true);
     lv.setUint16(10, 0, true); // Mod time
     lv.setUint16(12, 0x5421, true); // Mod date
     lv.setUint32(14, checksum, true);
-    lv.setUint32(18, size, true);
+    lv.setUint32(18, payload.length, true);
     lv.setUint32(22, size, true);
     lv.setUint16(26, nameBytes.length, true);
     lv.setUint16(28, 0, true);
     localHeader.set(nameBytes, 30);
 
-    localChunks.push(localHeader, dataBytes);
+    localChunks.push(localHeader, payload);
 
     // Central Directory Header (46 bytes + name)
     const centralHeader = new Uint8Array(46 + nameBytes.length);
@@ -64,11 +65,11 @@ export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
     cv.setUint16(4, 20, true); // Version made by
     cv.setUint16(6, 20, true); // Version needed
     cv.setUint16(8, 0x0800, true); // UTF-8 flag
-    cv.setUint16(10, 0, true); // Store
+    cv.setUint16(10, deflate ? 8 : 0, true);
     cv.setUint16(12, 0, true);
     cv.setUint16(14, 0x5421, true);
     cv.setUint32(16, checksum, true);
-    cv.setUint32(20, size, true);
+    cv.setUint32(20, payload.length, true);
     cv.setUint32(24, size, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint16(30, 0, true);
@@ -80,7 +81,7 @@ export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
     centralHeader.set(nameBytes, 46);
 
     centralChunks.push(centralHeader);
-    offset += localHeader.length + dataBytes.length;
+    offset += localHeader.length + payload.length;
   }
 
   const centralDirSize = centralChunks.reduce((acc, c) => acc + c.length, 0);

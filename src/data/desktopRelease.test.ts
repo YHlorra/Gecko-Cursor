@@ -1,37 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  DEFAULT_GITHUB_REPO_PLACEHOLDER,
-  normalizeGitHubRepoSlug,
-  resolveGitHubLinks,
-} from './desktopRelease';
+import { desktopAssets, releasesUrl, repository } from './desktopRelease';
 
-test('normalizeGitHubRepoSlug extracts clean owner/repo from slugs and full GitHub URLs', () => {
-  assert.equal(normalizeGitHubRepoSlug('alice/gecko-cursor'), 'alice/gecko-cursor');
-  assert.equal(
-    normalizeGitHubRepoSlug('https://github.com/alice/gecko-cursor/releases/latest'),
-    'alice/gecko-cursor',
-  );
-  assert.equal(normalizeGitHubRepoSlug('https://github.com/alice/gecko-cursor.git'), 'alice/gecko-cursor');
-  assert.equal(normalizeGitHubRepoSlug('javascript:alert(1)'), null);
-  assert.equal(normalizeGitHubRepoSlug('invalid'), null);
+test('distribution links are pinned to Gecko Cursor, no visitor or query override', () => {
+  assert.equal(repository, 'https://github.com/YHlorra/Gecko-Cursor');
+  assert.equal(releasesUrl, repository + '/releases');
+  assert.deepEqual(desktopAssets('?repo=other/user'), []);
 });
 
-test('resolveGitHubLinks prioritizes URL query over stored and env slugs and builds release URLs', () => {
-  const fromQuery = resolveGitHubLinks('?repo=bob/my-gecko', 'alice/old', 'env/repo');
-  assert.equal(fromQuery.isConfigured, true);
-  assert.equal(fromQuery.repoSlug, 'bob/my-gecko');
-  assert.equal(fromQuery.releasesUrl, 'https://github.com/bob/my-gecko/releases/latest');
-  assert.equal(
-    fromQuery.windowsPortableUrl,
-    'https://github.com/bob/my-gecko/releases/latest/download/GeckoCursor-Windows-Portable.exe',
-  );
-  assert.equal(
-    fromQuery.macosDmgUrl,
-    'https://github.com/bob/my-gecko/releases/latest/download/GeckoCursor-macOS.dmg',
-  );
+test('only verified, explicitly enabled release assets may have download buttons', () => {
+  assert.deepEqual(desktopAssets(), []);
+  assert.deepEqual(desktopAssets('win,mac').map(a => a.href), [
+    releasesUrl + '/latest/download/GeckoCursor-Windows-Portable.exe',
+    releasesUrl + '/latest/download/GeckoCursor-macOS.dmg',
+  ]);
+});
 
-  const fallback = resolveGitHubLinks('', null, null);
-  assert.equal(fallback.isConfigured, false);
-  assert.equal(fallback.repoSlug, DEFAULT_GITHUB_REPO_PLACEHOLDER);
+test('Pages accepts exact uploaded filenames, ignoring source archives, lookalikes and duplicates', () => {
+  const files = ['GeckoCursor-macOS.dmg','GeckoCursor-Windows-Setup.exe','GeckoCursor.html',
+    'GeckoCursor-Windows-Setup.exe','GeckoCursor-Windows-Portable.exe.zip','Source code.zip'];
+  assert.deepEqual(desktopAssets(files.join(',')).map(a => a.key), ['setup','mac']);
 });

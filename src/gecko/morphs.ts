@@ -300,7 +300,7 @@ export function parseShareStateFromSearch(search: string): GeckoShareState {
   return {
     morphId: morph.id,
     petName: rawName || getDefaultPetName(morph.id),
-    seed: Number.isFinite(rawSeed) && rawSeed > 0 ? Math.floor(rawSeed) : 1024,
+    seed: Number.isInteger(rawSeed) && rawSeed > 0 && rawSeed <= 9999 ? rawSeed : 1024,
     petSize:
       rawSize === 96 || rawSize === 128 || rawSize === 168 ? rawSize : 128,
     obsMode: mode === 'obs' || mode === 'overlay',
@@ -328,4 +328,21 @@ export function rgb01ToCss(rgb: [number, number, number], alpha = 1): string {
   const g = Math.round(Math.max(0, Math.min(1, rgb[1])) * 255);
   const b = Math.round(Math.max(0, Math.min(1, rgb[2])) * 255);
   return alpha >= 0.999 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// Stable ids independent of the order of the swatches on screen. Also used by the Rust app.
+const CODE_ORDER: MorphId[] = [
+  'tangerine', 'electric_tangerine', 'black_night', 'diablo_blanco',
+  'super_snow', 'blizzard', 'bell_albino', 'dreamsicle',
+];
+
+export function adoptionCode(id: MorphId, seed: number): string {
+  return String(CODE_ORDER.indexOf(id) + 1) + '-' + String(seed).padStart(4, '0');
+}
+
+export function readAdoptionCode(code: string) {
+  const m = /^([1-8])-([0-9]{4})$/.exec(code.trim());
+  if (!m || Number(m[2]) === 0) return null;
+  const morphId = CODE_ORDER[Number(m[1]) - 1];
+  return { morphId, seed: Number(m[2]), petName: getDefaultPetName(morphId) };
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adoptionCode, readAdoptionCode,
   buildShareQuery,
   GECKO_MORPHS,
   getMorphById,
@@ -34,4 +35,17 @@ test('blindbox gene roller is deterministic and always returns a valid morph', (
   const b = rollBlindboxGene(123);
   assert.deepEqual(a, b);
   assert.ok(GECKO_MORPHS.some((m) => m.id === a.morphId));
+});
+
+test('adoption code decodes the selected morph independently from the seed', () => {
+  for (const [i,m] of GECKO_MORPHS.entries()) {
+    const code = adoptionCode(m.id, 37);
+    assert.equal(code, String(i+1)+'-0037');
+    assert.equal(readAdoptionCode(code)?.morphId, m.id);
+    assert.equal(readAdoptionCode(code)?.seed,37);
+  }
+  for(const code of ['1-0000','0-7345','9-1001','6-99','3-55555','4-zzzz']) {
+    assert.equal(readAdoptionCode(code), null);
+  }
+  assert.equal(parseShareStateFromSearch('?seed=1.5').seed,1024);
 });
