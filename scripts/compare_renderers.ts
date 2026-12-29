@@ -1,4 +1,4 @@
-// Offline QA only. Run via scripts/compare_renderers.py after hidden_gpu.
+// Offline QA only. Run scripts/browser_check.py --native-frames <folder> after hidden_gpu.
 // Replay raw events through the browser implementation, independently of the
 // native input adapter. Compare actual rasterized pixels on a transparent field.
 import cases from './poseCases.json';
