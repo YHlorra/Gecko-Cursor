@@ -107,7 +107,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           binary="$mount/Gecko Cursor.app/Contents/MacOS/GeckoCursor"
           test -x "$binary"
-          lipo -verify_arch arm64 x86_64 "$binary"
+          lipo "$binary" -verify_arch arm64 x86_64
           lipo -info "$binary"
           shasum -a 256 GeckoCursor-macOS.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
