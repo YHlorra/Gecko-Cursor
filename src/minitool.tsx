@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
-import { createRoot } from 'react-dom/client';
+import { render } from 'preact';
+import { useState, useRef, useEffect } from 'preact/hooks';
 import { Brand } from './components/Brand';
 import { Adoption } from './components/Adoption';
 import { ShareExportModal, type ExportRequest } from './components/ShareExportModal';
@@ -72,4 +72,6 @@ function MiniTool() {
   </main>;
 }
 
-createRoot(document.getElementById('root')!).render(<MiniTool/>);
+const root = document.getElementById('root')!;
+root.textContent = '';
+render(<MiniTool/>, root);

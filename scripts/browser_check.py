@@ -32,12 +32,17 @@ window.requestAnimationFrame=callback=>{st.raf++;return originalRaf(callback)};
 
 const wrap=(obj,key,called)=>{const orig=obj[key];obj[key]=function(...args){return called.call(this,orig,args)}};
 wrap(HTMLCanvasElement.prototype,'toBlob',function(fn,args){st.encode++;return fn.apply(this,args)});
+const contexts=new WeakSet();
 wrap(HTMLCanvasElement.prototype,'getContext',function(fn,args){
-  if(args[0]==='webgl2'){st.context++;if(window.noGL)return null}
-  return fn.apply(this,args);
+  if(args[0]!=='webgl2')return fn.apply(this,args);
+  if(window.noGL)return null;
+  const gl=fn.apply(this,args);
+  if(gl&&!contexts.has(gl)){st.context++;contexts.add(gl)}
+  return gl;
 });
 const glp=WebGL2RenderingContext.prototype;
 wrap(glp,'clear',function(fn,args){st.clear++;return fn.apply(this,args)});
+wrap(glp,'linkProgram',function(fn,args){st.links=(st.links||0)+1;return fn.apply(this,args)});
 wrap(glp,'drawArrays',function(fn,args){st.drawn++;return fn.apply(this,args)});
 wrap(glp,'getUniformLocation',function(fn,args){const value=fn.apply(this,args);if(value)value._n=args[1];return value});
 for (const name of ['fill','stroke','drawImage','fillRect']) {
@@ -60,8 +65,8 @@ window.xhs = {
   launchOptions:{miniToolEnv:{buildVersion:9620001}},
   miniTool: {
     async getWindowInfo(){return {menuButtons:{capsule:{width:84,height:32,bottom:48}},windowHeight:innerHeight,safeArea:{top:22,bottom:innerHeight-15}}},
-    async getStorage({key}){return {data:storage.get(key)||null}},
-    async setStorage({key,data}){storage.set(key,data);probe.saved=data;return {errMsg:"setStorage:ok"}},
+    async getStorage({key}){probe.reads=(probe.reads||0)+1;return {data:storage.get(key)||null}},
+    async setStorage({key,data}){probe.writes=(probe.writes||0)+1;storage.set(key,data);probe.saved=data;return {errMsg:"setStorage:ok"}},
     async saveMediaToPhotosAlbum({items}) {
       probe.methods.push(['save',items[0].type,items[0].filePath.slice(0,22)]);
       return {results:[{errCode:window.deny?15101:0}]};
@@ -82,8 +87,8 @@ def check_brand(browser):
     portable = Path('artifacts/GeckoCursor.html').read_bytes()
     assert base64.b64encode(logo) in package.read('app.js')
     assert base64.b64encode(logo) in portable and base64.b64encode(tray) in portable
-    for name, data in [('logo-*.webp', logo), ('tray-*.png', tray)]:
-        assert [p.read_bytes() for p in Path('dist/assets').glob(name)] == [data]
+    assert [p.read_bytes() for p in Path('dist/assets').glob('logo-*.webp')] == [logo]
+    assert b'data:image/png;base64,'+base64.b64encode(tray) in Path('dist/index.html').read_bytes()
     ico = (brand/'GeckoCursor.ico').read_bytes()
     assert struct.unpack_from('<HHH', ico) == (0, 1, 7)
     images = {}
@@ -133,7 +138,7 @@ def during(page):
 def exact(page, text):
     return page.get_by_role('button',name=text,exact=True).first
 
-def open_page(browser, width, height, mini=False, bridge=False, fallback=False, query=''):
+def open_page(browser, width, height, mini=False, bridge=False, fallback=False, query='', hold_ui=False, hidden=False, stall_frames=False):
     page = browser.new_page(viewport={'width':width,'height':height}, device_scale_factor=2 if width<640 else 1,
                             has_touch=width<640, is_mobile=width<640, accept_downloads=False)
     page.set_default_timeout(18000)
@@ -149,11 +154,41 @@ def open_page(browser, width, height, mini=False, bridge=False, fallback=False, 
         if mini:
             route.fulfill(body=package.read(name),content_type={'css':'text/css','js':'application/javascript','html':'text/html; charset=utf-8'}[name.split('.')[-1]],
                           headers={'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'"})
+        elif hold_ui and name.startswith('assets/mount-') and name.endswith('.js'):
+            # Keep the UI pending independently of machine speed. The actual
+            # production entry must prepare WebGL without mounting a second pet.
+            gate = b'await new Promise(done=>window.mountNow=done);\n'
+            route.fulfill(body=gate+(Path('dist')/name).read_bytes(), content_type='text/javascript')
         else:
             route.fulfill(path=str(Path('dist')/name))
     page.route('**/*',intercept)
     page.add_init_script(init + (mock if bridge else '') + ('window.noGL=true;' if fallback else ''))
-    page.goto('https://gecko.test/'+query,wait_until='networkidle',timeout=60000)
+    if hidden:
+        page.add_init_script("Object.defineProperty(document,'hidden',{configurable:true,value:true})")
+    if stall_frames:
+        # A compositor which hasn't delivered its first callback must not block
+        # the interface or create a second renderer when the callback resumes.
+        page.add_init_script("""(()=>{
+          const raf=window.requestAnimationFrame, cancel=window.cancelAnimationFrame;
+          const queue=new Map();
+          let id=0;
+          window.requestAnimationFrame=cb=>{queue.set(++id,cb);return id;};
+          window.cancelAnimationFrame=i=>queue.delete(i);
+          window.resumeFrames=()=>{
+            window.requestAnimationFrame=raf;
+            window.cancelAnimationFrame=cancel;
+            for(const cb of queue.values())window.requestAnimationFrame(cb);
+            queue.clear();
+          };
+        })()""")
+    page.goto('https://gecko.test/'+query,wait_until='commit' if hold_ui else 'networkidle',timeout=60000)
+    if stall_frames:
+        page.wait_for_function("probe.links===1 && document.querySelector('[data-testid=pet-stage]')!==null", polling=50)
+        assert not page.evaluate("probe.drawn")
+        page.evaluate("resumeFrames()")
+    if hold_ui:
+        page.wait_for_function('!!window.mountNow')
+        return page
     if fallback:
         if 'mode=obs' not in query:
             show(page,'[data-testid=pet-stage]', 'unavailable')
@@ -200,6 +235,115 @@ def check_lifecycle(page):
         assert page.evaluate('document.body.scrollWidth<=innerWidth'), (w, 'horizontal overflow')
         shot(page, 'web-'+str(w))
 
+def check_first_content(browser):
+    # Hold all external resources: the original HTML alone must be enough for
+    # a visible loading message, or a transparent OBS source.
+    for mode in ('', 'obs', 'overlay'):
+        p = browser.new_page(viewport={'width':390, 'height':844}, is_mobile=True)
+        pending = []
+        released = False
+        def hold(route):
+            if route.request.resource_type == 'document':
+                route.fulfill(path='dist/index.html')
+            elif released:
+                route.abort()
+            else:
+                pending.append(route)
+        p.route('**/*', hold)
+        p.goto('https://gecko.test/?mode='+mode, wait_until='commit')
+        p.wait_for_function("!!document.querySelector('#root .loading')")
+        if mode:
+            assert p.locator('.loading').is_hidden()
+            assert p.evaluate("getComputedStyle(document.documentElement).backgroundColor==='rgba(0, 0, 0, 0)'")
+        else:
+            p.wait_for_function("performance.getEntriesByName('first-contentful-paint').length>0")
+            assert p.get_by_role('status').is_visible()
+            assert '正在唤醒' in p.get_by_role('status').inner_text()
+        assert not p.locator('canvas').count()
+        # Settle the intercepted downloads before closing their page. Otherwise
+        # Playwright may leave an asynchronous route handler behind.
+        released = True
+        for route in pending:
+            route.abort()
+        p.unroute_all(behavior='wait')
+        p.close()
+    print('first content without external CSS or JS and transparent OBS startup passed',flush=True)
+
+def check_inputs(page):
+    # Exercise native input events, IME confirmation, focus and state retention.
+    nickname=page.get_by_label('守宫昵称')
+    nickname.fill('栗子')
+    nickname.dispatch_event('keydown', {'key':'Enter', 'isComposing':True})
+    assert nickname.evaluate('el=>el===document.activeElement')
+    nickname.press('Enter')
+    assert nickname.evaluate('el=>el!==document.activeElement')
+    page.wait_for_function("new URLSearchParams(location.search).get('n')==='栗子'")
+    opener=exact(page,'下载桌面版')
+    opener.click()
+    dialog=page.get_by_role('dialog')
+    assert dialog.evaluate('el=>el.contains(document.activeElement)')
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='detached')
+    assert opener.evaluate('el=>el===document.activeElement')
+    exact(page,'桌面试玩').click()
+    show(page,'[data-testid=desktop-stage]','sdf')
+    memo=page.get_by_label('打字测试')
+    memo.fill('abc')
+    memo.press('End')
+    memo.press('d')
+    assert memo.input_value()=='abcd'
+    exact(page,'领养守宫').click()
+    show(page,'[data-testid=pet-stage]','sdf')
+    assert nickname.input_value()=='栗子'
+    print('IME, nickname, dialog focus, keyboard and navigation state passed',flush=True)
+
+def check_early_gpu(browser):
+    for query in ('', '?m=super_snow&seed=1024', '?seed=7345', '?mode=obs'):
+        p=open_page(browser,390,844,query=query,hold_ui=True)
+        if query=='?mode=obs':
+            assert not p.locator('#root').inner_text().strip()
+            assert not p.evaluate('probe.context')
+        else:
+            p.wait_for_function('probe.links===1')
+            assert not p.evaluate('probe.drawn')
+        if query:
+            assert not p.locator('.pet-preview').count()
+        else:
+            p.wait_for_function("document.querySelector('.opening .pet-preview')?.complete")
+            img=p.locator('.opening .pet-preview')
+            assert img.evaluate("el=>el.naturalWidth>0")
+            shot(p,'opening-early')
+        p.evaluate('mountNow()')
+        wait_pose(p)
+        assert p.evaluate("probe.context===1 && probe.links===1 && probe.drawn>0")
+        assert not p.locator('.opening,.pet-preview').count()
+        assert p.evaluate('probe.seeds.at(-1)')==(7345 if query=='?seed=7345' else 1024)
+        if 'super_snow' in query:
+            assert p.get_by_test_id('pet-stage').get_attribute('data-gecko-morph')=='super_snow'
+        p.close()
+    print('early WebGL handoff, custom pet, custom seed and transparent OBS passed',flush=True)
+
+def check_hidden_start(browser):
+    delayed=open_page(browser,390,844,stall_frames=True)
+    assert delayed.evaluate("probe.links===1 && probe.context===1 && probe.drawn>0")
+    delayed.close()
+    print('delayed first animation frame does not block UI or duplicate WebGL',flush=True)
+    p = open_page(browser, 390, 844, hold_ui=True, hidden=True)
+    assert not p.evaluate('probe.context')
+    p.evaluate('mountNow()')
+    p.wait_for_selector('[data-testid=pet-stage]')
+    # Allow the mounted stage's effects to run while still in the background.
+    p.evaluate('()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))')
+    assert p.evaluate('probe.context===0 && probe.drawn===0')
+    p.evaluate("""()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    show(p,'[data-testid=pet-stage]','sdf')
+    assert p.evaluate('probe.context===1 && probe.links===1 && probe.drawn>0')
+    p.close()
+    print('hidden startup creates no context until visible, then links once',flush=True)
+
 def check_opening(browser):
     # Simulate a slow GPU without timing assumptions. Hold the real program
     # at the link-status check, then verify a gesture and the handoff to 3D.
@@ -234,6 +378,16 @@ def check_opening(browser):
     show(page,'[data-testid=pet-stage]','sdf')
     assert page.evaluate("probe.drawn>0 && !document.querySelector('.pet-preview')")
     stage.screenshot(path=out/'opening-live.png',scale='css')
+    # Swap stages before compilation completes. The pending link should finish
+    # in the new view without flashing the previous pet or starting over.
+    page.reload()
+    page.wait_for_function("probe.waiting")
+    exact(page,'桌面试玩').click()
+    page.wait_for_selector('[data-testid=desktop-stage] canvas',state='attached')
+    assert page.evaluate('probe.context===1 && probe.links===1 && !probe.drawn')
+    page.evaluate("window.hold=false")
+    show(page,'[data-testid=desktop-stage]','sdf')
+    assert page.evaluate('probe.context===1 && probe.links===1 && probe.drawn>0')
     page.reload()
     page.wait_for_function("probe.waiting")
     exact(page,'摸摸').click()
@@ -261,6 +415,15 @@ def built_in_only(page):
 
 def demo(page):
     built_in_only(page)
+    page.evaluate("""()=>{probe.original=document.querySelector('[data-testid=gecko-sdf-canvas]');
+                         probe.initialLinks=probe.links;}""")
+    for title,selector in [('桌面试玩','desktop-stage'),('领养守宫','pet-stage')]*3:
+        exact(page,title).click()
+        show(page,'[data-testid='+selector+']','sdf')
+        reuse=page.evaluate("""()=>[probe.context,probe.links-probe.initialLinks,
+            document.querySelectorAll('canvas').length,
+            document.querySelector('canvas')===probe.original,probe.original.style.visibility]""")
+        assert reuse==[1,0,1,True,'visible'],(title,reuse)
     exact(page,'桌面试玩').click()
     page.wait_for_selector('[data-testid=desktop-stage]')
     tray = exact(page,'打开托盘菜单').locator('img')
@@ -331,7 +494,7 @@ def demo(page):
             shot(page,'demo-small')
         keep.click()
         check_mode('follow')
-    print('built-in 3D only, toolbar, tray selection and shortcut passed',flush=True)
+    print('same 3D canvas after navigation, toolbar, tray selection and shortcut passed',flush=True)
 
 def touch(page):
     stage=page.get_by_test_id('pet-stage')
@@ -412,6 +575,9 @@ with sync_playwright() as pw:
             compare_native(browser, options.native_frames)
         check_brand(browser)
         if not options.quick:
+            check_first_content(browser)
+            check_early_gpu(browser)
+            check_hidden_start(browser)
             check_opening(browser)
         page=open_page(browser,1440,900,query='?seed=7345&repo=other/user')
         assert page.locator('.repo-link').get_attribute('href')=='https://github.com/YHlorra/Gecko-Cursor'
@@ -449,7 +615,18 @@ with sync_playwright() as pw:
         shot(page,'mini')
         print('mini',during(page),flush=True)
         assert not page.query_selector('a')
-        if not options.quick: touch(page)
+        if not options.quick:
+            assert page.evaluate('probe.reads===1 && !probe.writes')
+            field=page.get_by_label('守宫昵称')
+            field.select_text()
+            field.press_sequentially('abcdefghij',delay=20)
+            # Wait through two full debounce intervals. The mini-tool CSP
+            # forbids wait_for_function's runtime compilation of a predicate.
+            page.wait_for_timeout(420)
+            assert page.evaluate('probe.reads===1 && probe.writes===1')
+            assert json.loads(page.evaluate('probe.saved'))['petName']=='abcdefghij'
+            print('mini storage: one read, one write for ten keystrokes',flush=True)
+            touch(page)
         page.get_by_label('守宫昵称').fill('雪糕')
         exact(page,'超级雪花').click()
         exact(page,'生成领养证').click()
@@ -470,6 +647,9 @@ with sync_playwright() as pw:
         page.close()
 
         if not options.quick:
+            inputs=open_page(browser,1366,820)
+            check_inputs(inputs)
+            inputs.close()
             p = open_page(browser,320,568,mini=True,fallback=True)
             assert not p.query_selector('[data-testid=gecko-sdf-canvas]')
             assert not p.query_selector('.pet-preview')

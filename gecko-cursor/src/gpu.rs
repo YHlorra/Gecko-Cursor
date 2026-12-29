@@ -120,21 +120,28 @@ mod native {
                     return Err(format!("No hardware GL renderer: {device}"));
                 }
                 let program = gl.create_program()?;
-                for (kind, src) in [
-                    (glow::VERTEX_SHADER, &source.vertex),
-                    (glow::FRAGMENT_SHADER, &source.fragment),
-                ] {
+                let compile = |kind, src: &str| -> Result<_, String> {
                     let shader = gl.create_shader(kind)?;
                     gl.shader_source(shader, &desktop_source(src)?);
                     gl.compile_shader(shader);
-                    if !gl.get_shader_compile_status(shader) {
+                    gl.attach_shader(program, shader);
+                    Ok(shader)
+                };
+                let shaders = [
+                    compile(glow::VERTEX_SHADER, &source.vertex)?,
+                    compile(glow::FRAGMENT_SHADER, &source.fragment)?,
+                ];
+                // Submit both stages and link before waiting for either. A
+                // failed link still reports the individual compiler errors.
+                gl.link_program(program);
+                let linked = gl.get_program_link_status(program);
+                for shader in shaders {
+                    if !linked && !gl.get_shader_compile_status(shader) {
                         return Err(gl.get_shader_info_log(shader));
                     }
-                    gl.attach_shader(program, shader);
                     gl.delete_shader(shader);
                 }
-                gl.link_program(program);
-                if !gl.get_program_link_status(program) {
+                if !linked {
                     return Err(gl.get_program_info_log(program));
                 }
                 gl.use_program(Some(program));

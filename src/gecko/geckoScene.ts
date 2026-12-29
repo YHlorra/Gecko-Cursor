@@ -648,17 +648,23 @@ void main() {
     baseCol = mix(baseCol, uColHead, headWeight);
     baseCol = mix(baseCol, uColLimb, limbWeight);
 
-    // Subtle soft leopard freckles
+    // Use one call site for the procedural spot pattern. Drivers can otherwise
+    // inline the entire noise function three times into the fragment shader.
     vec2 skinUV = vec2(bodyT * 6.5, bodyLat * 1.45);
     float spotDensity = uPattern.y;
+    bool faceSpots = headWeight > 0.55;
+    int layers = faceSpots ? 1 : (limbWeight < 0.5 ? 2 : 0);
+    vec2 spotUV = faceSpots ? vec2(hp.x * 0.14, hp.z * 0.15) : skinUV;
+    float density = faceSpots ? spotDensity * 0.42 : spotDensity;
+    float weight = faceSpots ? 1.0 - smoothstep(-2.5, 3.5, hp.x) : smoothstep(-0.1, 0.55, Nlocal.y);
     float spotVal = 0.0;
-    if (headWeight > 0.55) {
-      vec2 hUV = vec2(hp.x * 0.14, hp.z * 0.15);
-      spotVal = sampleCleanSpots(hUV, spotDensity * 0.42) * (1.0 - smoothstep(-2.5, 3.5, hp.x));
-    } else if (limbWeight < 0.5) {
-      spotVal = sampleCleanSpots(skinUV, spotDensity) * smoothstep(-0.1, 0.55, Nlocal.y);
-      float tailSpotBoost = smoothstep(0.56, 0.72, bodyT) * (1.0 - carrotMask * 0.72);
-      spotVal = max(spotVal, sampleCleanSpots(skinUV * 1.35 + 4.1, spotDensity * 0.82) * tailSpotBoost);
+    for (int layer = 0; layer < layers; ++layer) {
+      if (layer == 1) {
+        spotUV = skinUV * 1.35 + 4.1;
+        density = spotDensity * 0.82;
+        weight = smoothstep(0.56, 0.72, bodyT) * (1.0 - carrotMask * 0.72);
+      }
+      spotVal = max(spotVal, sampleCleanSpots(spotUV, density) * weight);
     }
     baseCol = mix(baseCol, uColSpot, spotVal * 0.78);
 

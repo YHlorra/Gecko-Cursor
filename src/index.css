@@ -1,3 +1,18 @@
 @import "tailwindcss" source(none);
 @source "./components/DesktopSandbox.tsx";
 @import "./studio.css" layer(components);
+
+/* The loading scene uses the same stage and the same artwork as the running pet. */
+.opening .scenery {container-type:size;}
+.opening .pet-preview {
+  /* Match the live view's 82% width / 105% height fit in its 85% crop. */
+  width:min(96.47%,123.53cqh,480px);
+  left:min(54%,calc(50% + 21px));
+  top:54.2%;
+}
+@media (min-width: 901px) {
+  .opening .adoption {min-height:562px;}
+}
+@media (max-width: 660px) {
+  .opening .site-header {align-content:flex-start;min-height:95.5px;}
+}

@@ -1,8 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
-import {createElement} from 'react';
-import {renderToStaticMarkup} from 'react-dom/server';
+import { lineIconMarkup } from 'kubai-icons/runtime';
 import {defineConfig, type Plugin} from 'vite';
 
 function thirdPartyNotices(standalone: boolean): Plugin {
@@ -29,7 +27,7 @@ function thirdPartyNotices(standalone: boolean): Plugin {
 // Only icons imported by the current entry are rendered. Freeze the named
 // outline components at rest instead of shipping the hover engine on mobile.
 function staticKubai(): Plugin {
-  const prefix = 'kubai-icons-react/line/icons/';
+  const prefix = 'virtual:kubai-line/';
   return {
     name: 'gecko-static-kubai',
     enforce: 'pre',
@@ -40,11 +38,9 @@ function staticKubai(): Plugin {
       if (!id.startsWith('\0' + prefix)) return;
       const name = id.slice(1 + prefix.length);
       if (!/^[a-z0-9-]+$/.test(name)) throw new Error('Invalid Kubai icon name');
-      const {default: Icon} = await import(id.slice(1));
-      const svg = renderToStaticMarkup(createElement(Icon, {trigger: 'none'}));
-      if (!svg.includes('viewBox="0 0 24 24"')) throw new Error('Unexpected icon geometry: ' + name);
-      const inner = svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'))
-        .replace(/ data-l="[^"]*"/g, '');
+      const {default: icon} = await import('kubai-icons/line/icons/' + name);
+      const inner = lineIconMarkup(icon).replace(/ data-l="[^"]*"/g, '')
+        .replaceAll('__K__', 'kubai-' + name);
       return [
         "import {staticOutline} from '/src/ui/staticOutline';",
         'export default /*#__PURE__*/ staticOutline(' + JSON.stringify(name) + ',' + JSON.stringify(inner) + ');',
@@ -69,16 +65,49 @@ function compactShaders(): Plugin {
   };
 }
 
+// Start both downloads on the first request. The smaller 3D entry can run
+// as soon as it arrives. Standalone builds already have a single script.
+function preloadInterface(): Plugin {
+  return {
+    name: 'gecko-preload-ui',
+    apply: 'build',
+    transformIndexHtml(html, {bundle}) {
+      const ui = Object.values(bundle ?? {}).find(chunk =>
+        chunk.type === 'chunk' && chunk.facadeModuleId?.endsWith('/mount.tsx'));
+      if (!ui) return;
+      // The small loading message has its own styles. A body stylesheet lets
+      // the browser paint that message before the rest of the CSS arrives.
+      const css = html.match(/<link rel="stylesheet"[^>]*>/g);
+      const marker = '<!-- web-opening -->';
+      if (css?.length === 1 && html.includes(marker)) {
+        html = html.replace(css[0], '').replace(marker, () => css[0] + marker);
+      }
+      return {
+        html,
+        tags: [{
+          tag: 'link', injectTo: 'head',
+          attrs: {rel: 'modulepreload', crossorigin: '', href: './' + ui.fileName},
+        }],
+      };
+    },
+  };
+}
+
 export default defineConfig(({mode}) => {
   const mini = mode === 'minitool';
   const portable = mode === 'portable';
   return {
     base: './',
-    plugins: [staticKubai(), compactShaders(), thirdPartyNotices(mini || portable), react(), !mini && tailwindcss()],
-    resolve: {dedupe: ['react', 'react-dom']},
+    plugins: [staticKubai(), compactShaders(), thirdPartyNotices(mini || portable),
+      !mini && !portable && preloadInterface(), !mini && tailwindcss()],
+    // Scan the app entries only. Local QA builds and the Rust toolchain
+    // contain their own HTML files, unrelated to Vite's dependency graph.
+    optimizeDeps: {entries: ['index.html', 'src/minitool.tsx']},
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch: process.env.DISABLE_HMR === 'true' ? null : {
+        ignored: ['**/.work/**', '**/artifacts/**', '**/gecko-cursor/target/**'],
+      },
     },
     ...(mini || portable) && {
       publicDir: false,

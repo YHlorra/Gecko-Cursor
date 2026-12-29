@@ -4,14 +4,45 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Gecko Cursor</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="./gecko-cursor/brand/tray.png" />
+    <style>
+      .loading {position:fixed;inset:0;margin:0;padding:35vh 16px;text-align:center;background:#fbf6ee;color:#875329;font:16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+      .obs .loading {display:none}
+    </style>
+    <script>
+      // OBS must stay transparent even before the external modules arrive.
+      if (/^(obs|overlay)$/.test(new URLSearchParams(location.search).get('mode'))) {
+        document.documentElement.classList.add('obs');
+      }
+    </script>
+    <link rel="icon" type="image/png" sizes="32x32" href="./gecko-cursor/brand/tray.png?inline" />
     <meta name="description" content="领养一只会追着光标跑的豹纹守宫。挑选品系、起名字，带走专属领养证和透明贴纸。" />
     <meta property="og:title" content="Gecko Cursor" />
     <meta property="og:description" content="摸摸它，看看它会有什么反应。" />
     <meta property="og:type" content="website" />
   </head>
   <body>
-    <div id="root"><p class="loading">Gecko Cursor · 正在唤醒守宫…</p></div>
+    <div id="root"><p class="loading" role="status">Gecko Cursor · 正在唤醒守宫…</p></div>
+    <!-- web-opening -->
+    <template id="opening">
+      <div class="web-shell opening" aria-busy="true">
+        <header class="site-header">
+          <span class="brand"><img src="./gecko-cursor/brand/logo.webp" width="46" height="46" alt="">Gecko Cursor</span>
+        </header>
+        <main class="home">
+          <div class="adoption">
+            <div class="enclosure">
+              <div class="scenery">
+                <img class="dunes" src="./src/ui/habitat.svg" alt="">
+                <img class="pet-preview" src="./src/ui/idle.webp" alt="小蜜橘" fetchpriority="high">
+                <span class="mood" role="status"><i></i>正在加载 3D…</span>
+              </div>
+              <div class="touch-guide" aria-hidden="true">&nbsp;</div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </template>
+    <!-- /web-opening -->
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

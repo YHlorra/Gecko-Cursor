@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'preact/hooks';
 import {
   Check,
   ChevronDown,
@@ -69,7 +69,7 @@ const EXTRA_ACTIONS: Array<{ id: GeckoBehavior; label: string }> = [
   { id: 'sleep', label: '卷尾睡' },
 ];
 
-export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
+export const DesktopSandbox = ({
   petSize,
   onChangeSize,
   petVisible,
@@ -83,7 +83,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   obsMode = false,
   paused,
   onOpenShare,
-}) => {
+}: DesktopSandboxProps) => {
   const [showAllActions, setShowAllActions] = useState<boolean>(false);
   const [trayOpen, setTrayOpen] = useState(false);
   const [checkedTasks, setCheckedTasks] = useState<boolean[]>([false, false, false]);
@@ -189,8 +189,8 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#78716C] shrink-0">
-            <span data-testid="gecko-state-label" className="font-sans font-medium text-[#C9520B]">
+          <div className="flex items-center gap-2 text-xs tabular-nums text-[#78716C] shrink-0">
+            <span data-testid="gecko-state-label" className="font-medium text-[#C9520B]">
               {petVisible ? meta.label : '已隐藏'}
             </span>
             <span aria-hidden="true">·</span>
@@ -229,7 +229,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             <div className="bg-[#FCFBF8]/90 border border-[#E7E2D9] rounded-xl p-3.5">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-semibold text-[#292524]">点击</span>
-                <span className="text-[11px] font-mono tabular-nums text-[#78716C]">
+                <span className="text-[11px] tabular-nums text-[#78716C]">
                   {clickThroughCount}
                 </span>
               </div>
@@ -264,7 +264,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold text-[#292524]">交互</span>
-                  <span className="text-[11px] font-mono tabular-nums text-[#78716C]">
+                  <span className="text-[11px] tabular-nums text-[#78716C]">
                     Y {scrollOffset}
                   </span>
                 </div>
@@ -276,7 +276,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                   id="sandbox-typing-input"
                   type="text"
                   value={memoText}
-                  onChange={(e) => setMemoText(e.target.value)}
+                  onInput={(e) => setMemoText(e.currentTarget.value)}
                   onPointerDown={(e) => e.stopPropagation()}
                   placeholder="打字试试..."
                   className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#E5E0D6] bg-white text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#E06414]"
@@ -351,7 +351,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
 
           {/* Minimal Bottom Control Bar */}
           <div className="absolute bottom-0 inset-x-0 z-30 h-11 px-3 sm:px-4 bg-[#FAF9F6] border-t border-[#E5E0D8] flex items-center justify-between gap-2 sm:gap-3">
-            <div className="hidden sm:block text-xs font-mono text-[#78716C] truncate">
+            <div className="hidden sm:block text-xs text-[#78716C] truncate">
               {petVisible ? 'Ctrl+Shift+G 切换箭头' : '已隐藏 · 0 Hz'}
             </div>
             <div className="sm:hidden text-xs text-[#78716C] truncate">
@@ -467,7 +467,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                         type="button"
                         role="menuitem"
                         onClick={() => onChangeSize(opt.val)}
-                        className={`py-1.5 text-xs rounded-md font-mono font-medium transition-colors whitespace-nowrap ${
+                        className={`py-1.5 text-xs rounded-md font-medium transition-colors whitespace-nowrap ${
                           petSize === opt.val
                             ? 'bg-[#FFF0E0] text-[#C9520B]'
                             : 'text-[#57534E] hover:bg-[#F5F2EB]'
@@ -548,11 +548,11 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
               type="text"
               maxLength={12}
               value={petName}
-              onChange={(e) => onChangePetName(e.target.value)}
+              onInput={(e) => onChangePetName(e.currentTarget.value)}
               placeholder="昵称"
               className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-[#E5E0D8] bg-[#FAF9F6] text-[#1C1917] focus:outline-none focus:border-[#E06414]"
             />
-            <span className="text-[11px] text-[#78716C] font-mono tabular-nums shrink-0">
+            <span className="text-[11px] text-[#78716C] tabular-nums shrink-0">
               #{String(geneSeed).padStart(4, '0')}
             </span>
           </div>

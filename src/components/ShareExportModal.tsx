@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import type { GeckoShareState } from '../gecko/morphs';
 import type { Capture, Picture } from '../gecko/cardExporter';
 import { describeFailure } from '../platform/xhs';
@@ -11,7 +12,7 @@ export type ExportRequest = {mode: ShareModalMode; capture: Capture};
 const actionIcons = { save: Download, post: ImageDown, share: Share2, copy: Copy };
 
 export function ShareExportModal({ request, onClose, host, pet, embed }: {
-  request: ExportRequest; onClose: () => void; host: Host; pet: GeckoShareState; embed?: ReactNode;
+  request: ExportRequest; onClose: () => void; host: Host; pet: GeckoShareState; embed?: ComponentChildren;
 }) {
   const [mode, setMode] = useState(request.mode);
   const [picture, setPicture] = useState<{type: Picture; src: string}>();
@@ -43,7 +44,7 @@ export function ShareExportModal({ request, onClose, host, pet, embed }: {
       setBusy(false);
     }
   };
-  const tab = (id: ShareModalMode, label: string, icon?: ReactNode) =>
+  const tab = (id: ShareModalMode, label: string, icon?: ComponentChildren) =>
     <button disabled={busy} aria-pressed={mode === id} onClick={() => {setMode(id); setFeedback('');}}>
       {icon}{label}
     </button>;

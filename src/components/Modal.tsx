@@ -1,13 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { X } from '../ui/icons';
 
 export function Modal({title, onClose, children}: {
-  title: string; onClose: () => void; children: ReactNode;
+  title: string; onClose: () => void; children: ComponentChildren;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const before = document.activeElement;
     const oldScroll = document.body.style.overflow;
     document.body.style.overflow = 'hidden';

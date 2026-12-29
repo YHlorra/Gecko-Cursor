@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { createContext, type RefObject } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   GeckoBrain,
   getTargetFps,
@@ -6,7 +7,7 @@ import {
   type GeckoBehavior,
 } from '../gecko/stateMachine';
 import { GeckoMotionRig, solveGeckoPose, poseFromBrain, type GeckoPose } from '../gecko/kinematics';
-import type { GeckoSdfEngine, RimStyle } from '../gecko/geckoSdfRenderer';
+import { GeckoSdfEngine, type RimStyle } from '../gecko/geckoSdfRenderer';
 import { HOTSPOT_CURSOR_PARAMS } from '../gecko/geckoParams';
 import {
   detectCursorIntentFromElement,
@@ -22,6 +23,9 @@ import {
 import { capturePose } from '../gecko/cardExporter';
 
 type RenderState = 'loading' | 'sdf' | 'unavailable';
+
+// The standalone mini-tool and OBS have no sibling view to share with.
+export const StageRenderer = createContext<RefObject<GeckoSdfEngine | null> | null>(null);
 
 function habitatSize(width: number, height: number) {
   return Math.min(408, width * .82, height * 1.05);
@@ -51,6 +55,7 @@ export function useGeckoStage({
   const [rigRef] = useState(() => ({ current: new GeckoMotionRig() }));
   const [soundRef] = useState(() => ({ current: new GeckoSoundEngine() }));
   const engineRef = useRef<GeckoSdfEngine | null>(null);
+  const shared = useContext(StageRenderer);
   const wake = useRef<() => void>(() => {});
   const [state, setDisplayMode] = useState<RenderState>('loading');
   const [generation, setGeneration] = useState(0);
@@ -128,7 +133,7 @@ export function useGeckoStage({
       morphId, geneSeed, paused]);
 
   // The demo, mobile adoption view and OBS overlay share one animation loop.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stageEl = stageRef.current;
     brainRef.current.cursorMode = propsRef.current.cursorMode;
     brainRef.current.petSizePx = propsRef.current.petSize;
@@ -201,27 +206,23 @@ export function useGeckoStage({
     };
     const canStart3d = () => !disposed && !document.hidden && propsRef.current.petVisible &&
       !propsRef.current.paused;
-    const init3d = async () => {
+    const onStatus = (status: 'ready' | 'lost' | 'error') => {
+      if (disposed) return;
+      if (status !== 'ready') {
+        suspend3d(status === 'error');
+        return;
+      }
+      window.clearTimeout(lostTimer);
+      lastTickMs = performance.now() - 16;
+      wake.current();
+    };
+    const init3d = () => {
       if (!mountEl || !canStart3d()) return;
       attempted3d = true;
       try {
-        // Both offline builds inline this module. The site fetches it on demand.
-        const { GeckoSdfEngine } = await import('../gecko/geckoSdfRenderer');
-        if (!canStart3d()) {
-          attempted3d = false;
-          return;
-        }
-        engine = new GeckoSdfEngine(mountEl, status => {
-          if (disposed) return;
-          if (status !== 'ready') {
-            suspend3d(status === 'error');
-            return;
-          }
-          window.clearTimeout(lostTimer);
-          lastTickMs = performance.now() - 16;
-          wake.current();
-        });
+        engine = new GeckoSdfEngine(mountEl, onStatus);
         engineRef.current = engine;
+        if (shared) shared.current = engine;
       } catch {
         if (disposed) return;
         suspend3d(true);
@@ -248,7 +249,7 @@ export function useGeckoStage({
         pendingAfterDraw = engine.scheduleAfterDraw(() => {
           pendingAfterDraw = null;
           step();
-        }, Math.max(45, interval));
+        }, interval);
       } else if (interval >= 40) {
         timerId = window.setTimeout(() => {
           timerId = 0;
@@ -302,10 +303,6 @@ export function useGeckoStage({
       if (cleared) {
         lastTickMs = nowMs - 16;
         cleared = false;
-      }
-      if (!attempted3d && !start3d && canStart3d()) {
-        // Leave the first paint to the browser before requesting a GPU context.
-        start3d = window.setTimeout(() => { start3d = 0; init3d(); }, 0);
       }
       // While the shader links, keep the original 3D still or the loading label.
       // Gesture events are retained by the brain until the first actual frame.
@@ -388,7 +385,7 @@ export function useGeckoStage({
         size,
         closeup && !isObs,
         dtSec,
-        false,
+        !drewSdf,
         liveOpacity,
         rim,
       );
@@ -405,6 +402,11 @@ export function useGeckoStage({
         cancel();
         return;
       }
+      // The stage has committed. Queue the link now instead of adding a frame
+      // before it. A hidden or paused stage can still start on its next wake.
+      if (!attempted3d && !start3d && canStart3d()) {
+        start3d = window.setTimeout(() => { start3d = 0; init3d(); }, 0);
+      }
       if (rafId || (pendingAfterDraw && propsRef.current.petVisible)) return;
       cancel();
       lastRenderMs = 0;
@@ -416,7 +418,17 @@ export function useGeckoStage({
       wake.current();
     };
     document.addEventListener('visibilitychange', visibility);
-    wake.current();
+    const previous = shared?.current;
+    if (previous && mountEl && previous.attach(mountEl, onStatus)) {
+      attempted3d = true;
+      engineRef.current = engine = previous;
+      // A ready program needs neither a new context nor another frame to start.
+      step();
+    } else {
+      previous?.dispose();
+      if (shared) shared.current = null;
+      wake.current();
+    }
     return () => {
       disposed = true;
       wake.current = () => {};
@@ -428,13 +440,14 @@ export function useGeckoStage({
       window.clearTimeout(longPressTimerRef.current);
       cancel();
       engineRef.current = null;
-      engine?.dispose();
+      if (shared) engine?.detach();
+      else engine?.dispose();
       soundRef.current.dispose();
     };
-  }, [generation]);
+  }, [generation, shared]);
 
   // Unified Pointer Events: desktop mouse + Xiaohongshu mobile touch gestures + semantic cursor detection
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (e: PointerEvent) => {
     if (e.isPrimary === false) return;
     wake.current();
     const rect = stageRef.current?.getBoundingClientRect();
@@ -485,7 +498,7 @@ export function useGeckoStage({
     brainRef.current.setCursorIntent('default');
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: PointerEvent) => {
     if (e.isPrimary === false) return;
     wake.current();
     const rect = stageRef.current?.getBoundingClientRect();
@@ -540,7 +553,7 @@ export function useGeckoStage({
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerUp = (e: PointerEvent) => {
     window.clearTimeout(longPressTimerRef.current);
     pointerDownPosRef.current = null;
     isDraggingRef.current = false;
@@ -553,7 +566,7 @@ export function useGeckoStage({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  const handleWheel = (e: WheelEvent) => {
     wake.current();
     brainRef.current.handleScroll(e.deltaY);
     setActiveBehavior(e.deltaY < 0 ? 'climb_up' : 'climb_down');
@@ -583,7 +596,7 @@ export function useGeckoStage({
     setActiveBehavior(behavior);
   };
 
-  const startDrag = (e: React.PointerEvent) => {
+  const startDrag = (e: PointerEvent) => {
     wake.current();
     isDraggingRef.current = true;
     dragOriginRef.current = {

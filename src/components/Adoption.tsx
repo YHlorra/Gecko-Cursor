@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState } from 'preact/hooks';
 import { useGeckoStage } from './useGeckoStage';
 import scenery from '../ui/habitat.svg';
-import idle from '../ui/idle.webp?inline';
+import idle from '../ui/idle.webp';
 import { BEHAVIOR_CATALOG } from '../gecko/stateMachine';
 import { GECKO_MORPHS, adoptionCode, getDefaultPetName, readAdoptionCode,
   rollBlindboxGene, type GeckoShareState, type MorphId } from '../gecko/morphs';
@@ -94,8 +94,8 @@ export function Adoption({pet, update, onOpen, paused, mini = false}: PetEditor 
       </div>
       <label className={'pet-name' + (petName.length > 7 ? ' long-name' : '')}>
         <input aria-label="守宫昵称" value={petName} maxLength={12}
-               onChange={e => update({petName:e.target.value})}
-               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}
+               onInput={e => update({petName:e.currentTarget.value})}
+               onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) e.currentTarget.blur(); }}
                onBlur={() => update({petName: petName.trim() || getDefaultPetName(morphId)})}
                style={{width: Math.max(2, Math.min(12, [...petName].reduce((total, c) => total + (c.charCodeAt(0) < 128 ? .66 : 1), 0))) + .35 + 'em'}}
                placeholder="取个名字" title={petName}/>
@@ -128,7 +128,7 @@ export function Adoption({pet, update, onOpen, paused, mini = false}: PetEditor 
     {codeInput !== null && <Modal title="用领养码找回守宫" onClose={() => setCodeInput(null)}>
       <p className="explain">领养证右上角的编号记录了品系和花纹。找回后可以重新起名。</p>
       <input className="code-field" value={codeInput} aria-label="领养码" placeholder="例如 1-7345"
-             maxLength={6} onChange={e => {setInvalid(false);setCodeInput(e.target.value);}}
+             maxLength={6} onInput={e => {setInvalid(false);setCodeInput(e.currentTarget.value);}}
              onKeyDown={e => {if (e.key === 'Enter') restore();}}/>
       <button className="primary wide" onClick={restore}>找回守宫</button>
       <div role="status" className="dialog-message">{invalid ? '请输入有效编号，例如 1-7345' : ''}</div>

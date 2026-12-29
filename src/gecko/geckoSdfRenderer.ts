@@ -5,6 +5,7 @@ import type { GeckoBehavior } from './stateMachine';
 import { VERT_SRC, FRAG_SRC, SCENE_FIELDS, GeckoScene, computeHeadLook3D, type RimStyle } from './geckoScene';
 
 export type { RimStyle } from './geckoScene';
+type StatusListener = (status: 'ready' | 'lost' | 'error') => void;
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const shader = gl.createShader(type);
@@ -45,6 +46,8 @@ export class GeckoSdfEngine {
   private vao: WebGLVertexArrayObject | null = null;
   private readonly scene = new GeckoScene();
   private readonly upload: (() => void)[] = [];
+  private readonly palette: (() => void)[] = [];
+  private lastMorph?: GeckoMorph;
 
   private stageWidth = 800;
   private stageHeight = 520;
@@ -57,7 +60,7 @@ export class GeckoSdfEngine {
   private linked = false;
   get ready() { return this.linked && !this.disposed; }
 
-  constructor(container: HTMLElement, private onStatus: (status: 'ready' | 'lost' | 'error') => void) {
+  constructor(container: HTMLElement | null, private onStatus: StatusListener) {
     this.canvas = document.createElement('canvas');
     this.canvas.style.display = 'block';
     this.canvas.style.pointerEvents = 'none';
@@ -83,8 +86,23 @@ export class GeckoSdfEngine {
     this.isSoftwareGl = detectSoftwareWebGL(gl);
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
-    container.appendChild(this.canvas);
+    container?.appendChild(this.canvas);
     this.startLink();
+  }
+
+  /** Transfer the same canvas and program, including an in-flight shader link. */
+  attach(container: HTMLElement, onStatus: StatusListener): boolean {
+    if (this.disposed || this.gl.isContextLost() || (!this.linked && !this.poll)) return false;
+    this.closeupBlend = 0;
+    this.onStatus = onStatus;
+    this.canvas.style.visibility = 'hidden';
+    container.appendChild(this.canvas);
+    return true;
+  }
+
+  detach(): void {
+    this.onStatus = () => {};
+    this.canvas.remove();
   }
 
   private startLink() {
@@ -92,6 +110,9 @@ export class GeckoSdfEngine {
     try {
       const parallel = gl.getExtension('KHR_parallel_shader_compile');
       this.program = this.linkProgram(gl);
+      // The canvas may still be detached while the UI loads. Submit now rather
+      // than leaving the link queued until its first status check.
+      gl.flush();
       const check = () => {
         this.poll = 0;
         if (this.disposed || gl.isContextLost()) return;
@@ -133,16 +154,19 @@ export class GeckoSdfEngine {
     this.vao = gl.createVertexArray();
 
     this.upload.length = 0;
+    this.palette.length = 0;
+    this.lastMorph = undefined;
     for (const {name, width} of SCENE_FIELDS) {
       const loc = gl.getUniformLocation(prog, name);
       if (loc === null) continue;
       const v = this.scene.uniforms[name];
+      const writes = name.startsWith('uCol') || name === 'uPattern' ? this.palette : this.upload;
       switch (width) {
-        case 1: this.upload.push(() => gl.uniform1fv(loc, v)); break;
-        case 2: this.upload.push(() => gl.uniform2fv(loc, v)); break;
-        case 3: this.upload.push(() => gl.uniform3fv(loc, v)); break;
-        case 4: this.upload.push(() => gl.uniform4fv(loc, v)); break;
-        case 9: this.upload.push(() => gl.uniformMatrix3fv(loc, false, v)); break;
+        case 1: writes.push(() => gl.uniform1fv(loc, v)); break;
+        case 2: writes.push(() => gl.uniform2fv(loc, v)); break;
+        case 3: writes.push(() => gl.uniform3fv(loc, v)); break;
+        case 4: writes.push(() => gl.uniform4fv(loc, v)); break;
+        case 9: writes.push(() => gl.uniformMatrix3fv(loc, false, v)); break;
       }
     }
 
@@ -266,6 +290,11 @@ export class GeckoSdfEngine {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
+    // The built-in morphs are immutable. Uniforms persist until the next link.
+    if (morph !== this.lastMorph) {
+      for (const write of this.palette) write();
+      this.lastMorph = morph;
+    }
     for (const write of this.upload) write();
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -317,6 +346,7 @@ export class GeckoSdfEngine {
   }
 
   scheduleAfterDraw(cb: () => void, minDelayMs: number): { cancel: () => void } {
+    const submitted = performance.now();
     let timerId = 0;
     let cancelled = false;
     const gl = this.gl;
@@ -336,7 +366,12 @@ export class GeckoSdfEngine {
         } else {
           gl.deleteSync(sync);
           sync = null;
-          timerId = window.setTimeout(cb, Math.max(45, minDelayMs));
+          // During active movement include time already spent rendering in
+          // the interval. Keep a yield for input, and keep idle/sleep pacing.
+          const delay = minDelayMs < 40
+            ? Math.max(16, 45 - (performance.now() - submitted))
+            : minDelayMs;
+          timerId = window.setTimeout(cb, delay);
         }
       };
       timerId = window.setTimeout(poll, 5);
@@ -360,6 +395,7 @@ export class GeckoSdfEngine {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.poll);
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);

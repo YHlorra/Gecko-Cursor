@@ -1,4 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { DesktopSandbox } from './components/DesktopSandbox';
+import { StageRenderer } from './components/useGeckoStage';
+import type { GeckoSdfEngine } from './gecko/geckoSdfRenderer';
 import { Adoption } from './components/Adoption';
 import { Brand } from './components/Brand';
 import { Modal } from './components/Modal';
@@ -11,7 +14,6 @@ import { webHost } from './platform/web';
 import { Download, ExternalLink, Monitor } from './ui/icons';
 import github from './ui/github.svg';
 
-const DesktopSandbox = lazy(() => import('./components/DesktopSandbox').then(m => ({default:m.DesktopSandbox})));
 const assets = desktopAssets(import.meta.env.VITE_RELEASE_ASSETS);
 type Page = 'adopt' | 'demo';
 
@@ -39,7 +41,14 @@ function DesktopInfo({pet, close}: {pet: GeckoShareState; close: () => void}) {
   </Modal>;
 }
 
-export default function App() {
+export default function App({prepared}: {prepared: GeckoSdfEngine | null}) {
+  // Exactly one live 3D stage is mounted at a time. Its GPU resources belong
+  // to this app, while each view keeps its own controls and motion state.
+  const renderer = useRef(prepared);
+  useEffect(() => () => {
+    renderer.current?.dispose();
+    renderer.current = null;
+  }, []);
   const [pet, setPet] = useState(() => parseShareStateFromSearch(location.search));
   const [page, setPage] = useState<Page>('adopt');
   const [desktop, showDesktop] = useState(false);
@@ -64,7 +73,7 @@ export default function App() {
     obsMode={pet.obsMode} paused={!!request || desktop}
     onOpenShare={(mode, capture) => share({mode, capture})}
   />;
-  if (pet.obsMode) return <Suspense fallback={null}>{demo}</Suspense>;
+  if (pet.obsMode) return demo;
   return <div className="web-shell">
     <header className="site-header">
       <button className="home-link" onClick={() => setPage('adopt')}><Brand/></button>
@@ -81,10 +90,10 @@ export default function App() {
       </div>
     </header>
     <main className={page === 'adopt' ? 'home' : 'tools'}>
-      <Suspense fallback={<p className="caption">正在打开…</p>}>
+      <StageRenderer.Provider value={renderer}>
         {page === 'adopt' && <Adoption pet={pet} update={update} onOpen={share} paused={!!request || desktop}/>}
         {page === 'demo' && demo}
-      </Suspense>
+      </StageRenderer.Provider>
     </main>
     {request && <ShareExportModal request={request} pet={pet} host={webHost} onClose={() => share(null)}
                                   embed={<Embed pet={pet}/>}/>}

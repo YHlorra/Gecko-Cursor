@@ -1,6 +1,6 @@
 [package]
 name = "gecko-cursor"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "Lightweight native desktop Leopard Gecko cursor pet with safe OS cursor replacement"
 license = "MIT"

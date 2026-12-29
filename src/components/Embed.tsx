@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState } from 'preact/hooks';
 import { buildShareQuery, type GeckoShareState } from '../gecko/morphs';
 import { Check, Copy, ExternalLink } from '../ui/icons';
 
@@ -27,6 +27,6 @@ export function Embed({pet}: {pet: GeckoShareState}) {
     <button className="secondary" onClick={() => copy(obs, 'OBS 链接')}><Copy size={14}/>复制 OBS 链接</button>
     <a href={obs} target="_blank" rel="noreferrer">预览 <ExternalLink size={12}/></a>
     <p role="status">{message && !fallback && <Check size={14}/>} {message}</p>
-    {fallback && <textarea readOnly value={fallback} onFocus={e => e.target.select()}/>}
+    {fallback && <textarea readOnly value={fallback} onFocus={e => e.currentTarget.select()}/>}
   </div>;
 }
