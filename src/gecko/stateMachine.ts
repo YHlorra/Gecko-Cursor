@@ -339,6 +339,11 @@ export class GeckoBrain {
     this.setBehavior(next, 0.65);
   }
 
+  /** Shared timing for the webpage and desktop tray. */
+  quickAction(behavior: GeckoBehavior): void {
+    this.triggerBehavior(behavior, behavior === 'dizzy' ? 2.6 : 2.1);
+  }
+
   /** Programmatic trigger used by quick-demo controls & tests */
   triggerBehavior(behavior: GeckoBehavior, lockSecs = 2.0): void {
     this.middleHeld = false;

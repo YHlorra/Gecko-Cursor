@@ -1,4 +1,6 @@
-use tray_icon::menu::{IconMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    IconMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6,6 +8,8 @@ pub enum TrayAction {
     ToggleCursorMode,
     ToggleVisible,
     CycleMorph,
+    SelectMorph(usize),
+    React(&'static str),
     CycleRimStyle,
     SetSize(u32),
     ToggleSpriteMode,
@@ -17,6 +21,8 @@ pub struct TrayIds {
     id_cursor_mode: MenuId,
     id_toggle: MenuId,
     id_morph: MenuId,
+    morphs: Vec<MenuId>,
+    reactions: Vec<(MenuId, &'static str)>,
     id_rim: MenuId,
     id_small: MenuId,
     id_medium: MenuId,
@@ -33,6 +39,10 @@ impl TrayIds {
             Some(TrayAction::ToggleVisible)
         } else if event.id == self.id_morph {
             Some(TrayAction::CycleMorph)
+        } else if let Some(index) = self.morphs.iter().position(|id| *id == event.id) {
+            Some(TrayAction::SelectMorph(index))
+        } else if let Some((_, name)) = self.reactions.iter().find(|(id, _)| *id == event.id) {
+            Some(TrayAction::React(name))
         } else if event.id == self.id_rim {
             Some(TrayAction::CycleRimStyle)
         } else if event.id == self.id_small {
@@ -57,7 +67,10 @@ pub struct GeckoTray {
 }
 
 impl GeckoTray {
-    pub fn new(has_sprite_sheet: bool) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(
+        has_sprite_sheet: bool,
+        choices: &[String],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let menu = Menu::new();
 
         let item_cursor_mode = IconMenuItem::new(
@@ -73,7 +86,7 @@ impl GeckoTray {
             None,
         );
         let item_morph = IconMenuItem::new(
-            "切换品系 (8 种)",
+            "下一只",
             true,
             menu_icon(include_bytes!("../brand/dice.png")),
             None,
@@ -89,7 +102,7 @@ impl GeckoTray {
         let item_large = MenuItem::new("尺寸：大 (168 px)", true, None);
         let item_sprite = MenuItem::new(
             if has_sprite_sheet {
-                "切换：程序绘制 / 精灵图"
+                "切换 3D / 自定义精灵图"
             } else {
                 "载入 sprites/ 精灵图"
             },
@@ -98,10 +111,26 @@ impl GeckoTray {
         );
         let item_quit = MenuItem::new("退出并恢复系统鼠标", true, None);
 
+        let mut reactions = Vec::new();
+        for (label, name) in [("摸摸", "happy"), ("翻肚皮", "dizzy"), ("哄睡", "sleep")] {
+            let item = MenuItem::new(label, true, None);
+            menu.append(&item)?;
+            reactions.push((item.id().clone(), name));
+        }
+        menu.append(&PredefinedMenuItem::separator())?;
+        let picker = Submenu::new("选择品系", true);
+        let mut morphs = Vec::new();
+        for name in choices {
+            let item = MenuItem::new(name, true, None);
+            picker.append(&item)?;
+            morphs.push(item.id().clone());
+        }
+        menu.append(&picker)?;
+        menu.append(&item_morph)?;
+        menu.append(&PredefinedMenuItem::separator())?;
         menu.append(&item_cursor_mode)?;
         menu.append(&item_toggle)?;
         menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&item_morph)?;
         menu.append(&item_rim)?;
         menu.append(&PredefinedMenuItem::separator())?;
         menu.append(&item_small)?;
@@ -116,11 +145,13 @@ impl GeckoTray {
         let icon = Icon::from_rgba(data.into_raw(), 32, 32)?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("Gecko Cursor · 守宫光标 (Ctrl+Shift+G 还原)")
+            .with_tooltip("Gecko Cursor · 3D 加载中")
             .with_icon(icon)
             .build()?;
 
         let ids = TrayIds {
+            morphs,
+            reactions,
             id_cursor_mode: item_cursor_mode.id().clone(),
             id_toggle: item_toggle.id().clone(),
             id_morph: item_morph.id().clone(),
@@ -139,9 +170,9 @@ impl GeckoTray {
         self.ids.clone()
     }
 
-    pub fn update_tooltip(&self, morph_name: &str, mode_label: &str, rim_label: &str, code: &str) {
+    pub fn update_tooltip(&self, pet: &str, mode_label: &str, rim_label: &str) {
         let _ = self.tray.set_tooltip(Some(format!(
-            "Gecko Cursor · {code} · {morph_name} · {mode_label} · {rim_label}"
+            "Gecko Cursor · {pet} · {mode_label} · {rim_label}"
         )));
     }
 }

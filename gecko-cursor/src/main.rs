@@ -1,14 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod gpu;
 mod input;
-mod kinematics;
-mod morphs;
 mod params;
 mod platform;
 mod presenter;
-mod renderer;
+mod runtime;
 mod sprite_sheet;
-mod state;
 mod tray;
 #[cfg(test)]
 mod verification;
@@ -29,15 +27,13 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
-use crate::kinematics::GeckoMotionRig;
-use crate::morphs::MorphId;
+use crate::gpu::Gpu;
 use crate::params::RimStyle;
 use crate::platform::{
     configure_click_through, restore_system_cursors_safe, OsCursorPoller, SystemCursorGuard,
 };
-use crate::renderer::render_tangerine_gecko;
+use crate::runtime::{MouseInputEvent, Pet, View};
 use crate::sprite_sheet::SpriteSheet;
-use crate::state::{CursorMode, GeckoBrain, MouseInputEvent};
 use crate::tray::{GeckoTray, TrayAction, TrayIds};
 
 #[derive(Debug, Clone, Copy)]
@@ -47,23 +43,29 @@ enum AppWake {
     TrayAction(TrayAction),
 }
 
+// Leave room for the tail, shadow and floating reactions at all DPIs.
+fn window_size(pet_size: u32) -> LogicalSize<u32> {
+    let extent = (pet_size * 5).div_ceil(8) * 2;
+    LogicalSize::new(extent, extent)
+}
+
 struct GeckoApp {
+    // The offscreen GL context must be destroyed before its native window.
+    gpu: Option<Gpu>,
     window: Option<Rc<Window>>,
     surface: Option<Presenter>,
     pixmap: Option<Pixmap>,
     tray: GeckoTray,
     input: Arc<Mutex<InputQueue>>,
-    brain: GeckoBrain,
-    rig: GeckoMotionRig,
+    pet: Pet,
+    cursor_mode: bool,
+    frame_ms: u64,
     cursor_guard: SystemCursorGuard,
     cursor_poller: OsCursorPoller,
-    morph: MorphId,
-    seed: u16,
     rim_style: RimStyle,
     sprite_sheet: Option<SpriteSheet>,
     use_sprite_sheet: bool,
     visible: bool,
-    positioned: bool,
     logical_size: u32,
     last_frame: Instant,
     next_wakeup: Instant,
@@ -72,30 +74,35 @@ struct GeckoApp {
 impl GeckoApp {
     fn new(input: Arc<Mutex<InputQueue>>, proxy: EventLoopProxy<AppWake>) -> Self {
         let sprite_dir = sprite_directory();
-        let (morph, seed) = adoption_from_startup().unwrap_or((MorphId::Tangerine, 1024));
+        let pet = Pet::new().expect("Load bundled Gecko Cursor renderer");
+        if let Some(code) = adoption_from_startup() {
+            let _ = pet.adopt(&code);
+        }
         let sprite_sheet = SpriteSheet::try_load(&sprite_dir);
-        let use_sprite_sheet = sprite_sheet.is_some();
-        let tray = GeckoTray::new(use_sprite_sheet).expect("Cannot create the tray exit control");
+        let tray = GeckoTray::new(
+            sprite_sheet.is_some(),
+            &pet.morphs().expect("Load shared morphs"),
+        )
+        .expect("Cannot create the tray exit control");
         spawn_tray_wake_listener(tray.ids(), proxy);
         let now = Instant::now();
 
         Self {
+            gpu: None,
             window: None,
             surface: None,
             pixmap: None,
             tray,
             input,
-            brain: GeckoBrain::new(400.0, 300.0),
-            rig: GeckoMotionRig::default(),
+            pet,
+            cursor_mode: true,
+            frame_ms: 16,
             cursor_guard: SystemCursorGuard::default(),
             cursor_poller: OsCursorPoller::default(),
-            morph,
-            seed,
             rim_style: RimStyle::Soft,
             sprite_sheet,
-            use_sprite_sheet,
+            use_sprite_sheet: false,
             visible: true,
-            positioned: false,
             logical_size: 128,
             last_frame: now,
             next_wakeup: now,
@@ -104,52 +111,62 @@ impl GeckoApp {
 
     fn sync_tray_tooltip(&self) {
         self.tray.update_tooltip(
-            self.morph.display_name(),
-            if self.brain.cursor_mode == CursorMode::Cursor {
+            &self.pet.title().unwrap_or_default(),
+            if self.cursor_mode {
                 "守宫光标"
             } else {
                 "伴随模式"
             },
             self.rim_style.display_name(),
-            &morphs::adoption_code(self.morph, self.seed),
         );
     }
 
-    fn process_inputs(&mut self) {
-        let mut queue = self.input.lock().unwrap();
-        for (event, at) in queue.drain() {
-            if matches!(event, MouseInputEvent::Move { .. }) && !self.positioned {
-                self.brain.handle_input(event, at);
-                self.brain.snap_to_hotspot();
-                self.positioned = true;
-            } else {
-                self.brain.handle_input(event, at);
+    fn process_inputs(&mut self) -> Result<(), String> {
+        // Do not hold the OS hook queue lock while running animation code.
+        let events: Vec<_> = self.input.lock().unwrap().drain().collect();
+        for (event, at) in events {
+            self.pet.input(event, at)?;
+        }
+        // A freshly opened or unhidden pet must also appear for a stationary
+        // mouse. This reads only the current position, never moves the pointer.
+        #[cfg(windows)]
+        if !self.pet.positioned() {
+            use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+            let mut point = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut point) } != 0 {
+                self.pet.input(
+                    MouseInputEvent::Move {
+                        x: point.x as f64,
+                        y: point.y as f64,
+                    },
+                    Instant::now(),
+                )?;
             }
         }
+        Ok(())
     }
 
     fn apply_tray_action(&mut self, action: TrayAction, event_loop: &ActiveEventLoop) {
         self.next_wakeup = Instant::now();
         match action {
             TrayAction::ToggleCursorMode => {
-                self.brain.cursor_mode = match self.brain.cursor_mode {
-                    CursorMode::Cursor => CursorMode::Follow,
-                    CursorMode::Follow => CursorMode::Cursor,
-                };
-                self.brain.snap_to_hotspot();
+                self.cursor_mode = !self.cursor_mode;
                 self.cursor_guard.restore();
                 self.cursor_poller.invalidate();
                 self.sync_tray_tooltip();
             }
+            TrayAction::ToggleVisible if self.window.is_none() => {
+                self.visible = true;
+                self.resumed(event_loop);
+            }
             TrayAction::ToggleVisible => {
                 self.visible = !self.visible;
                 self.input.lock().unwrap().set_hidden(!self.visible);
-                self.brain.release_inputs();
-                self.positioned = false;
+                self.pet.reset();
                 self.cursor_guard.restore();
                 self.cursor_poller.invalidate();
                 if let Some(w) = &self.window {
-                    w.set_visible(self.visible);
+                    w.set_visible(false);
                     if self.visible {
                         let now = Instant::now();
                         self.last_frame = now;
@@ -157,8 +174,19 @@ impl GeckoApp {
                     }
                 }
             }
-            TrayAction::CycleMorph => {
-                self.morph = self.morph.next();
+            TrayAction::CycleMorph | TrayAction::SelectMorph(_) | TrayAction::React(_) => {
+                // Consume the click that selected the menu item before playing the requested action.
+                let result = self.process_inputs().and_then(|()| match action {
+                    TrayAction::SelectMorph(index) => self.pet.select(index),
+                    TrayAction::React(name) => self.pet.action(name),
+                    _ => self.pet.cycle(),
+                });
+                if result.is_err() {
+                    self.cursor_guard.restore();
+                    event_loop.exit();
+                    return;
+                }
+                self.use_sprite_sheet = false;
                 self.sync_tray_tooltip();
             }
             TrayAction::CycleRimStyle => {
@@ -167,9 +195,8 @@ impl GeckoApp {
             }
             TrayAction::SetSize(new_size) => {
                 self.logical_size = new_size;
-                self.brain.pet_size_px = new_size as f64;
                 if let Some(w) = &self.window {
-                    let _ = w.request_inner_size(LogicalSize::new(new_size, new_size));
+                    let _ = w.request_inner_size(window_size(new_size));
                 }
             }
             TrayAction::ToggleSpriteMode => {
@@ -209,45 +236,71 @@ impl GeckoApp {
             return false;
         };
 
-        let pose = self.rig.solve(&self.brain, dt);
-
-        // External Sprite Sheet slot (pre-multiplied frame cache) with procedural fallback
-        let drew_sprite = if self.use_sprite_sheet {
-            if let Some(sheet) = &self.sprite_sheet {
-                pixmap.fill(tiny_skia::Color::TRANSPARENT);
-                sheet.draw(
-                    pixmap,
-                    self.brain.behavior,
-                    self.brain.state_elapsed,
-                    pose.global_rotation,
-                )
-            } else {
-                false
-            }
-        } else {
-            false
+        let ratio = platform::input_scale(window);
+        let diameter = self.logical_size as f64 * window.scale_factor();
+        let view = View {
+            width: size.width,
+            height: size.height,
+            size: diameter / ratio,
+            pixel_ratio: ratio,
+            cursor: self.cursor_mode,
+            intent: self.cursor_poller.poll(Instant::now()),
+            rim: self.rim_style,
         };
-
-        if !drew_sprite {
-            render_tangerine_gecko(
-                pixmap,
-                &pose,
-                self.brain.behavior,
-                self.brain.total_time,
-                self.morph,
-                self.rim_style,
-                self.seed,
-            );
+        let frame = match self.pet.frame(dt as f64, view) {
+            Ok(f) => f,
+            Err(err) => {
+                eprintln!("Gecko Cursor frame: {err}");
+                return false;
+            }
+        };
+        self.frame_ms = 1000 / frame.fps.clamp(1, 60) as u64;
+        let mut sprite = false;
+        if self.use_sprite_sheet {
+            if let Some(sheet) = self.sprite_sheet.as_ref() {
+                pixmap.fill(tiny_skia::Color::TRANSPARENT);
+                sprite = sheet.draw(
+                    pixmap,
+                    &frame.behavior,
+                    frame.elapsed,
+                    frame.rotation,
+                    diameter as f32,
+                );
+            }
         }
-
-        let pos = platform::overlay_position(
-            self.brain.pet_x,
-            self.brain.pet_y,
-            size,
-            platform::input_scale(window),
-        );
-        surface.present(window, pos, pixmap, self.brain.typing_opacity)
+        if !sprite {
+            if let Err(err) = paint_frame(&mut self.gpu, &frame, pixmap) {
+                eprintln!("Gecko Cursor paint: {err}");
+                return false;
+            }
+        }
+        let pos = platform::overlay_position(frame.x, frame.y, size, platform::input_scale(window));
+        if !surface.present(window, pos, pixmap, frame.opacity) {
+            return false;
+        }
+        if window.is_visible() == Some(false) {
+            window.set_visible(true);
+        }
+        true
     }
+}
+
+// Fail closed: neither show a replacement pet nor take over the system
+// pointer unless a complete 3D frame was actually rendered and presented.
+fn paint_frame(
+    gpu: &mut Option<Gpu>,
+    frame: &runtime::Frame,
+    pixmap: &mut Pixmap,
+) -> Result<(), String> {
+    let Some(device) = gpu else {
+        pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        return Err("3D unavailable".into());
+    };
+    if let Err(e) = device.render(pixmap, &frame.uniforms) {
+        pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        return Err(e);
+    }
+    Ok(())
 }
 
 impl ApplicationHandler<AppWake> for GeckoApp {
@@ -258,7 +311,8 @@ impl ApplicationHandler<AppWake> for GeckoApp {
 
         let attrs = Window::default_attributes()
             .with_title("Gecko Cursor")
-            .with_inner_size(LogicalSize::new(self.logical_size, self.logical_size))
+            .with_inner_size(window_size(self.logical_size))
+            .with_visible(false)
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
@@ -277,9 +331,21 @@ impl ApplicationHandler<AppWake> for GeckoApp {
             event_loop.exit();
             return;
         };
+        self.gpu = match self.pet.shaders().and_then(|src| Gpu::new(&window, src)) {
+            Ok(device) => Some(device),
+            Err(e) => {
+                eprintln!("Gecko Cursor 3D unavailable: {e}");
+                self.cursor_guard.restore();
+                self.input.lock().unwrap().set_hidden(true);
+                self.tray
+                    .update_tooltip("3D 暂不可用", "保留系统鼠标", "点「显示守宫」重试");
+                return;
+            }
+        };
         self.window = Some(window);
         self.surface = Some(surface);
         self.input.lock().unwrap().set_hidden(!self.visible);
+        self.sync_tray_tooltip();
         self.next_wakeup = Instant::now();
     }
 
@@ -320,9 +386,9 @@ impl ApplicationHandler<AppWake> for GeckoApp {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.cursor_guard.restore();
-        self.positioned = false;
+        self.pet.reset();
         self.input.lock().unwrap().set_hidden(true);
-        self.brain.release_inputs();
+        self.gpu = None;
         self.surface = None;
         self.window = None;
     }
@@ -334,35 +400,45 @@ impl ApplicationHandler<AppWake> for GeckoApp {
         }
         let now = Instant::now();
         if now >= self.next_wakeup {
-            self.process_inputs();
+            if self.process_inputs().is_err() {
+                self.cursor_guard.restore();
+                event_loop.exit();
+                return;
+            }
+            if !self.pet.positioned() {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                return;
+            }
             let dt = now
                 .saturating_duration_since(self.last_frame)
                 .as_secs_f32()
                 .clamp(0.001, 0.25);
             self.last_frame = now;
-            if let Some(w) = &self.window {
-                self.brain.pet_size_px = w.inner_size().width as f64 / platform::input_scale(w);
-            }
-            self.brain.set_cursor_intent(self.cursor_poller.poll(now));
-            self.brain.update(dt);
             if !self.render_frame(dt) {
                 self.cursor_guard.restore();
-                event_loop.exit();
+                if let Some(window) = &self.window {
+                    window.set_visible(false);
+                }
+                self.input.lock().unwrap().set_hidden(true);
+                self.surface = None;
+                self.gpu = None;
+                self.window = None;
+                self.tray
+                    .update_tooltip("3D 暂不可用", "保留系统鼠标", "点「显示守宫」重试");
+                event_loop.set_control_flow(ControlFlow::Wait);
                 return;
             }
             // Never replace system cursors before a working tray, listener and first presentation.
-            self.cursor_guard
-                .set_enabled(self.positioned && self.brain.cursor_mode == CursorMode::Cursor);
-            let delay = self.brain.behavior.frame_interval_ms(false).unwrap_or(166);
-            self.next_wakeup = now + Duration::from_millis(delay);
+            self.cursor_guard.set_enabled(self.cursor_mode);
+            self.next_wakeup = now + Duration::from_millis(self.frame_ms);
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_wakeup));
     }
 }
 
-fn adoption_from_startup() -> Option<(MorphId, u16)> {
+fn adoption_from_startup() -> Option<String> {
     if let Some(code) = std::env::args().skip_while(|arg| arg != "--adopt").nth(1) {
-        return morphs::adoption(&code);
+        return (code.len() <= 64).then_some(code);
     }
     let file = std::env::current_exe().ok()?.with_file_name("adoption.txt");
     let meta = std::fs::metadata(&file).ok()?;
@@ -370,7 +446,7 @@ fn adoption_from_startup() -> Option<(MorphId, u16)> {
         return None;
     }
     let data = std::fs::read_to_string(file).ok()?;
-    morphs::adoption(data.trim_start_matches('\u{feff}'))
+    Some(data.trim_start_matches('\u{feff}').trim().to_owned())
 }
 
 fn sprite_directory() -> PathBuf {
@@ -503,8 +579,10 @@ fn main() {
     let proxy = event_loop.create_proxy();
     let input_rx = spawn_global_input_listener(proxy.clone());
     let mut app = GeckoApp::new(input_rx, proxy);
-    if std::env::args_os().any(|arg| arg == "--follow") {
-        app.brain.cursor_mode = CursorMode::Follow;
+    let keep_arrow =
+        std::env::current_exe().is_ok_and(|p| p.with_file_name("follow.txt").is_file());
+    if std::env::args_os().any(|arg| arg == "--follow") || keep_arrow {
+        app.cursor_mode = false;
     }
     app.sync_tray_tooltip();
     let _ = event_loop.run_app(&mut app);

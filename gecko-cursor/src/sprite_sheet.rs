@@ -5,8 +5,6 @@ use std::path::Path;
 use serde::Deserialize;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
-use crate::state::GeckoBehavior;
-
 #[derive(Debug, Deserialize)]
 pub struct SpriteAnimationSpec {
     pub row: u32,
@@ -129,14 +127,14 @@ impl SpriteSheet {
     pub fn draw(
         &self,
         pixmap: &mut Pixmap,
-        behavior: GeckoBehavior,
+        behavior: &str,
         elapsed: f32,
         rotation_rad: f32,
+        size: f32,
     ) -> bool {
-        let key = behavior.sprite_key();
         let Some(anim) = self
             .animations
-            .get(key)
+            .get(behavior)
             .or_else(|| self.animations.get("idle"))
         else {
             return false;
@@ -149,7 +147,12 @@ impl SpriteSheet {
         let ch = pixmap.height() as f32;
         let fw = self.frame_width as f32;
         let fh = self.frame_height as f32;
-        let scale = (cw.min(ch) / fw.max(fh)) * 0.95;
+        let scale = size / fw.max(fh);
+        let rotation_rad = if matches!(behavior, "climb_up" | "climb_down" | "sleep" | "dizzy") {
+            0.
+        } else {
+            rotation_rad
+        };
 
         let transform = Transform::from_translate(-fw * 0.5, -fh * 0.5)
             .post_rotate(rotation_rad.to_degrees())

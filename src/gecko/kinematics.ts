@@ -1,4 +1,4 @@
-import type { GeckoBehavior } from './stateMachine';
+import type { GeckoBehavior, GeckoBrain } from './stateMachine';
 import { MOTION_COMFORT_PARAMS, resolveDizzyEyePhase } from './geckoParams';
 
 export interface Vec2 {
@@ -526,4 +526,30 @@ export function solveGeckoPose(input: GeckoPoseInput, rig?: GeckoMotionRig): Gec
     pose = tempRig.solve({ ...input, dtSec: 0.05 });
   }
   return pose;
+}
+
+/** The stage and native window advance exactly the same spring channels. */
+export function poseFromBrain(brain: GeckoBrain, rig: GeckoMotionRig, dtSec: number) {
+  return solveGeckoPose(
+    {
+      behavior: brain.behavior,
+      totalTime: brain.totalTime,
+      stateElapsed: brain.stateElapsed,
+      heading: brain.heading,
+      moveSpeed: brain.moveSpeed,
+      cursorX: brain.cursorX,
+      cursorY: brain.cursorY,
+      petX: brain.petX,
+      petY: brain.petY,
+      blinkPhase: brain.blinkPhase,
+      turnRate: brain.turnRate,
+      accelPush: brain.accelPush,
+      travelDist: brain.travelDist,
+      typingPawSide: brain.typingPawSide,
+      typingPulse: brain.typingPulse,
+      backspaceRecoil: brain.backspaceRecoil,
+      dtSec,
+    },
+    rig,
+  );
 }

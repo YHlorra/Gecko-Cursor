@@ -17,7 +17,8 @@ function thirdPartyNotices(standalone: boolean): Plugin {
         return;
       }
       // Single-file distributions retain the license text without external links.
-      const text = source.replace(/^Source: .+$/gm, '').replace(/ \(https?:\/\/[^)]+\)/g, '');
+      const text = source.split('=== Native desktop only ===')[0]
+        .replace(/^Source: .+$/gm, '').replace(/ \(https?:\/\/[^)]+\)/g, '');
       for (const entry of Object.values(bundle)) {
         if (entry.type === 'chunk' && entry.isEntry) entry.code += '\n/*!\n' + text + '\n*/\n';
       }
@@ -60,7 +61,7 @@ function compactShaders(): Plugin {
     apply: 'build',
     enforce: 'pre',
     transform(source, id) {
-      if (!id.endsWith('/geckoSdfRenderer.ts')) return;
+      if (!id.endsWith('/geckoScene.ts')) return;
       return source.replace(/`#version 300 es[^`]*`/g, shader =>
         shader.replace(/\/\/[^\n]*/g, '').replace(/[ \t]+/g, ' ')
           .replace(/ *([=;,{}()\[\]]) */g, '$1').replace(/\n\s*\n/g, '\n'));

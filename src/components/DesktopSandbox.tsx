@@ -94,7 +94,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   const [memoText, setMemoText] = useState('');
   const {
     stageRef, sdfMountRef, canvas2dRef, hotspotElRef, soundEnabled, setSoundEnabled,
-    renderMode, setRenderMode, webglAvailable, rimStyle, setRimStyle, setCursorMode,
+    displayMode, retry3d, rimStyle, setRimStyle, setCursorMode,
     cursorMode, closeupMode, setCloseupMode, activeBehavior, activeMorph, handleQuickTrigger,
     handlePointerMove, handlePointerDown, handlePointerUp, handlePointerLeave, handleWheel,
     startDrag, dragChipOffset, scrollOffset, capture, ready3d
@@ -110,10 +110,10 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
   const currentFps = getTargetFps(activeBehavior, !petVisible);
   const meta = BEHAVIOR_CATALOG[activeBehavior];
   const isShowingSprite = useSpriteSheet && customSprite !== null;
-  const effectiveRenderMode = isShowingSprite ? 'sprite' : renderMode === 'sdf' && ready3d ? 'sdf' : '2d';
+  const effectiveRenderMode = isShowingSprite ? 'sprite' : displayMode;
 
   // Hide native system arrow when Cursor = Gecko mode is active and pet is visible!
-  const hideNativeCursor = cursorMode === 'cursor' && petVisible && !closeupMode;
+  const hideNativeCursor = cursorMode === 'cursor' && petVisible && !closeupMode && (ready3d || isShowingSprite);
 
   // OBS / Screen-recording pure transparent full-viewport mode (?mode=obs)
   if (obsMode) {
@@ -157,41 +157,6 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             </span>
 
             {!isShowingSprite && (
-              <div
-                role="group"
-                aria-label="渲染模式切换"
-                className="hidden sm:inline-flex items-center p-0.5 bg-[#ECE8E0] rounded-lg shrink-0"
-              >
-                <button
-                  type="button"
-                  disabled={!webglAvailable}
-                  onClick={() => setRenderMode('sdf')}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    renderMode === 'sdf'
-                      ? 'bg-white text-[#1C1917] shadow-xs'
-                      : 'text-[#57534E] hover:text-[#1C1917] disabled:opacity-40'
-                  }`}
-                >
-                  3D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenderMode('2d');
-                    setCloseupMode(false);
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    renderMode === '2d'
-                      ? 'bg-white text-[#1C1917] shadow-xs'
-                      : 'text-[#57534E] hover:text-[#1C1917]'
-                  }`}
-                >
-                  2D
-                </button>
-              </div>
-            )}
-
-            {!isShowingSprite && renderMode === 'sdf' && (
               <div
                 role="group"
                 aria-label="描边样式切换"
@@ -270,7 +235,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
           {/* Minimal Self-Evident Interactive Targets */}
           <div
             className={`relative z-10 hidden sm:grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 max-w-2xl transition-opacity duration-200 ${
-              closeupMode && renderMode === 'sdf' ? 'opacity-15 pointer-events-none' : 'opacity-100'
+              closeupMode && ready3d ? 'opacity-15 pointer-events-none' : 'opacity-100'
             }`}
           >
             {/* Card 1: Direct Click Targets */}
@@ -377,7 +342,10 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             className="absolute inset-0 w-full h-full pointer-events-none z-20 overflow-hidden"
           />
 
-          {/* On-demand Expression Overlay & 2D Fallback Canvas */}
+          {petVisible && !isShowingSprite && !ready3d && (displayMode === 'unavailable'
+            ? <button className="gecko-wait" onClick={retry3d}>3D 暂不可用 · 点此重试</button>
+            : <span className="gecko-wait" role="status">正在加载 3D…</span>)}
+          {/* Reserved for user-selected sprite artwork. */}
           <canvas
             ref={canvas2dRef}
             data-testid="gecko-canvas"
@@ -434,7 +402,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                 <span className="hidden sm:inline">{soundEnabled ? '声效' : '静音'}</span>
               </button>
 
-              {renderMode === 'sdf' && !isShowingSprite && (
+              {!isShowingSprite && (
                 <button
                   type="button"
                   aria-pressed={closeupMode}
@@ -536,7 +504,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
                     ))}
                   </div>
 
-                  {renderMode === 'sdf' && !isShowingSprite && (
+                  {!isShowingSprite && (
                     <>
                       <div className="px-3.5 py-1 text-[11px] text-[#78716C]">描边</div>
                       <div className="px-2.5 pb-1 grid grid-cols-3 gap-1">
@@ -674,7 +642,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              onClick={() => handleOpenExport('sticker')}
+              disabled={!ready3d} onClick={() => handleOpenExport('sticker')}
               className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-white bg-[#E06414] hover:bg-[#C9520B] transition-colors whitespace-nowrap"
             >
               <Sticker className="w-3.5 h-3.5" />
@@ -682,7 +650,7 @@ export const DesktopSandbox: React.FC<DesktopSandboxProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleOpenExport('card')}
+              disabled={!ready3d} onClick={() => handleOpenExport('card')}
               className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#1C1917] bg-[#FAF9F6] border border-[#DDD7CD] hover:border-[#C9520B] transition-colors whitespace-nowrap"
             >
               <ImageDown className="w-3.5 h-3.5" />

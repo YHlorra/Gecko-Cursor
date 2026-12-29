@@ -24,8 +24,9 @@ export function ShareExportModal({ request, onClose, host, pet, embed }: {
     const frame = requestAnimationFrame(() => {
       request.capture(mode).then(src => {
         if (active) setPicture({type: mode, src});
-      }).catch(() => {
-        if (active) setFeedback('生成图片失败，请重试');
+      }).catch(error => {
+        if (active) setFeedback(error instanceof Error && error.message.startsWith('3D')
+          ? '3D 暂不可用，请关闭此窗口，等守宫出现后再试' : '生成图片失败，请重试');
       });
     });
     return () => { active = false; cancelAnimationFrame(frame); };

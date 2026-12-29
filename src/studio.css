@@ -257,3 +257,19 @@ button:focus-visible, a:focus-visible, input:focus-visible {outline:3px solid #3
   .pet-name.long-name {width:100%;}
   .pet-name.long-name input {font-size:18px;}
 }
+.gecko-wait {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #7c4625;
+  background: #fffaf0ed;
+  padding: .6rem 1rem;
+  border-radius: 2rem;
+  font-size: .86rem;
+  font-weight: 650;
+  white-space: nowrap;
+  z-index: 4;
+}
+span.gecko-wait { pointer-events: none; }
+.pet-actions button:disabled { opacity: .58; cursor: wait; }

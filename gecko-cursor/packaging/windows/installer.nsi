@@ -1,5 +1,5 @@
 ; Gecko Cursor Windows Installer (NSIS)
-; Compiled automatically on GitHub Actions (windows-latest) with `makensis`.
+; Compiled on GitHub Actions with makensis.
 
 Unicode True
 !include "MUI2.nsh"
@@ -8,6 +8,17 @@ Name "Gecko Cursor"
 OutFile "GeckoCursor-Windows-Setup.exe"
 InstallDir "$LOCALAPPDATA\GeckoCursor"
 RequestExecutionLevel user
+
+; Never leave a mixed installation when an older instance still has the
+; executable open. Let it restore the pointer normally via its tray menu.
+Function .onInit
+  System::Call 'kernel32::OpenMutexW(i 0x00100000, i 0, w "Local\GeckoCursor.Desktop.v1") p.r0'
+  StrCmp $0 0 ready
+  System::Call 'kernel32::CloseHandle(p r0)'
+  MessageBox MB_OK|MB_ICONINFORMATION "请先右击托盘里的守宫，选择「退出并恢复系统鼠标」，然后再安装新版。" /SD IDOK
+  Abort
+  ready:
+FunctionEnd
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "GeckoCursor.ico"

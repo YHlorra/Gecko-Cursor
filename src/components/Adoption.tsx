@@ -67,6 +67,10 @@ export function Adoption({pet, update, onOpen, paused, mini = false}: PetEditor 
         <canvas className="expressions" ref={scene.canvas2dRef} data-testid="gecko-canvas"/>
         <span className="mood"><i/>{label}</span>
       </div>
+      {scene.displayMode === 'loading' && <span className="gecko-wait" role="status">正在加载 3D…</span>}
+      {scene.displayMode === 'unavailable' && <button className="gecko-wait" onClick={scene.retry3d}>
+        3D 暂不可用 · 点此重试
+      </button>}
       <button className="sound icon-button" aria-label={soundEnabled ? '静音' : '开启音效'}
               aria-pressed={soundEnabled} onClick={() => setSoundEnabled(!soundEnabled)}>
         {soundEnabled ? <Volume2 size={16}/> : <VolumeX size={16}/>}
@@ -116,8 +120,8 @@ export function Adoption({pet, update, onOpen, paused, mini = false}: PetEditor 
         ))}
       </div>
       <div className="pet-actions">
-        <button className="primary" onClick={() => open('card')}><ImageDown size={14}/>生成领养证</button>
-        <button className="secondary" onClick={() => open('sticker')}><Sticker size={14}/>透明贴纸</button>
+        <button className="primary" disabled={!scene.ready3d} onClick={() => open('card')}><ImageDown size={14}/>生成领养证</button>
+        <button className="secondary" disabled={!scene.ready3d} onClick={() => open('sticker')}><Sticker size={14}/>透明贴纸</button>
       </div>
       {!mini && <button className="embed-link" onClick={() => open('embed')}><Share2 size={14}/>分享 / OBS</button>}
     </section>

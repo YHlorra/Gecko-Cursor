@@ -1,4 +1,4 @@
-import type { RimStyle } from './geckoSdfRenderer';
+import type { RimStyle } from './geckoScene';
 import type { GeckoBehavior } from './stateMachine';
 
 /**
@@ -26,10 +26,10 @@ export const HOTSPOT_CURSOR_PARAMS = {
 } as const;
 
 export const EYE_EXPRESSION_PARAMS = {
-  eyeRadius: 3.08,
+  eyeRadius: 3.15,
   dilateBoost: 0.22,
-  irisEdgeRad: 0.8,
-  pupilEdgeRad: 0.62,
+  irisEdgeRad: 0.95,
+  pupilEdgeRad: 0.77,
   pupilDilateRad: 0.07,
   /** Spiral dizzy eyes may ONLY activate when behavior === 'dizzy' */
   spiralOnlyOnDizzy: true,
@@ -39,8 +39,8 @@ export const RIM_STYLE_PRESETS: Readonly<
   Record<RimStyle, { width: number; rgb: readonly [number, number, number] }>
 > = {
   none: { width: 0.0, rgb: [0.0, 0.0, 0.0] },
-  soft: { width: 1.42, rgb: [0.985, 0.968, 0.945] },
-  sticker: { width: 2.25, rgb: [1.0, 1.0, 1.0] },
+  soft: { width: 2.35, rgb: [1, 0.99, 0.97] },
+  sticker: { width: 3.2, rgb: [1.0, 1.0, 1.0] },
 } as const;
 
 export const RENDER_PERF_PARAMS = {

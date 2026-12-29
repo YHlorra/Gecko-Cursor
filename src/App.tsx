@@ -89,7 +89,7 @@ export default function App() {
       <Suspense fallback={<p className="caption">正在打开…</p>}>
         {page === 'adopt' && <Adoption pet={pet} update={update} onOpen={share} paused={!!request || desktop}/>}
         {page === 'demo' && demo}
-        {page === 'sprites' && <SpriteSheetStudio customSprite={sprite} morphId={pet.morphId}
+        {page === 'sprites' && <SpriteSheetStudio customSprite={sprite} morphId={pet.morphId} geneSeed={pet.seed}
           onLoadCustomSprite={asset => {setSprite(asset);setSpriteMode(!!asset);}}
           onJumpToSandbox={() => setPage('demo')}/>}
       </Suspense>

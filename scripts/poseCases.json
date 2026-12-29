@@ -1,0 +1,17 @@
+[
+  {"behavior":"idle","events":[],"ticks":12},
+  {"behavior":"crawl","events":["move"],"ticks":3},
+  {"behavior":"paw_tap","events":["left"],"ticks":19},
+  {"behavior":"tongue_lick","events":["left","left"],"ticks":25},
+  {"behavior":"head_tilt","events":["right"],"ticks":24},
+  {"behavior":"crouch","events":["middle"],"ticks":19},
+  {"behavior":"climb_up","events":["wheel_up"],"ticks":23},
+  {"behavior":"climb_down","events":["wheel_down"],"ticks":23},
+  {"behavior":"happy","events":["gentle"],"ticks":27},
+  {"behavior":"dizzy","events":["shake"],"ticks":27},
+  {"behavior":"sleep","events":[],"ticks":31},
+  {"behavior":"hover_pointer","events":[],"ticks":19},
+  {"behavior":"typing","events":["key"],"ticks":5},
+  {"behavior":"drag_tug","events":["drag"],"ticks":14},
+  {"behavior":"tail_chase","events":[],"ticks":20}
+]

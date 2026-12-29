@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::state::MouseInputEvent::{self, Move};
+use crate::runtime::MouseInputEvent::{self, Move};
 
 const CAPACITY: usize = 256;
 const SAMPLE: Duration = Duration::from_millis(4);
@@ -62,7 +62,7 @@ impl InputQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{GeckoBehavior, GeckoBrain, MouseInputEvent::*};
+    use crate::runtime::{MouseInputEvent::*, Pet, View};
 
     #[test]
     fn one_wake_per_frame_and_none_when_hidden() {
@@ -112,13 +112,11 @@ mod tests {
 
     #[test]
     fn detects_gentle_and_fast_reversals() {
-        for (step, target) in [
-            (8., GeckoBehavior::HappyWiggle),
-            (60., GeckoBehavior::Dizzy),
-        ] {
-            let mut brain = GeckoBrain::new(0., 0.);
+        for (step, target) in [(8., "happy"), (60., "dizzy")] {
+            let mut pet = Pet::new().unwrap();
             let mut q = InputQueue::default();
             let start = Instant::now();
+            pet.input(Move { x: 0., y: 0. }, start).unwrap();
             for i in 1..=6 {
                 q.push(
                     Move {
@@ -129,9 +127,9 @@ mod tests {
                 );
             }
             for (event, at) in q.drain() {
-                brain.handle_input(event, at);
+                pet.input(event, at).unwrap();
             }
-            assert_eq!(brain.behavior, target);
+            assert_eq!(pet.frame(0.016, View::test(128)).unwrap().behavior, target);
         }
     }
 }

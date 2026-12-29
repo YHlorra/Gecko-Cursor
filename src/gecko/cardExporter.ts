@@ -3,7 +3,6 @@ import logo from '../../gecko-cursor/brand/logo.webp';
 import type { GeckoSdfEngine } from './geckoSdfRenderer';
 import { solveGeckoPose, type GeckoPose } from './kinematics';
 import { adoptionCode, rgb01ToCss, type GeckoMorph } from './morphs';
-import { drawExpressionOverlays, renderTangerineGecko } from './renderer';
 import { BEHAVIOR_CATALOG, type GeckoBehavior } from './stateMachine';
 
 export interface StickerExportOptions {
@@ -17,7 +16,7 @@ export interface StickerExportOptions {
 
 /**
  * Generates a crystal-clear 512x512 transparent-background WeChat / Telegram die-cut vinyl sticker PNG
- * using our 2.5D Smooth-Minimum SDF WebGL2 engine (gracefully falling back to crisp 2D vector if needed).
+ * using the live 3D engine. Do not export an approximation during loading or context loss.
  */
 export function renderSticker(opts: StickerExportOptions): HTMLCanvasElement {
   const size = 512;
@@ -47,23 +46,8 @@ export function renderSticker(opts: StickerExportOptions): HTMLCanvasElement {
     0.87,
   );
 
-  if (sdfShot) {
-    ctx.drawImage(sdfShot, 0, 0, size, size);
-    drawExpressionOverlays(ctx, opts.behavior, opts.time, size * 0.5, size * 0.52, 3.6);
-  } else {
-    renderTangerineGecko(
-      ctx,
-      portraitPose,
-      opts.behavior,
-      opts.time,
-      size * 0.5,
-      size * 0.53,
-      size * 0.84,
-      opts.morph,
-      opts.geneSeed,
-    );
-  }
-
+  if (!sdfShot) throw new Error('3D 暂不可用，请等模型加载后再试');
+  ctx.drawImage(sdfShot, 0, 0, size, size);
   return canvas;
 }
 
@@ -165,7 +149,7 @@ export async function renderAdoptionCard(opts: AdoptionCardOptions): Promise<HTM
 
   if (landscape) ctx.drawImage(landscape, stageX, stageY, stageW, stageH);
 
-  // Draw crisp high-resolution 2.5D SDF gecko portrait (with 2D fallback)
+  // Only the real WebGL model may be exported.
   const pose =
     opts.pose ??
     solveGeckoPose({
@@ -197,28 +181,8 @@ export async function renderAdoptionCard(opts: AdoptionCardOptions): Promise<HTM
     0.92,
   );
 
-  if (sdfShot) {
-    ctx.drawImage(
-      sdfShot,
-      W * 0.5 - sdfSize * 0.5,
-      stageY + stageH * 0.52 - sdfSize * 0.5,
-      sdfSize,
-      sdfSize,
-    );
-    drawExpressionOverlays(ctx, behavior, time, W * 0.5, stageY + stageH * 0.52, 4.0);
-  } else {
-    renderTangerineGecko(
-      ctx,
-      portraitPose,
-      behavior,
-      time,
-      W * 0.5,
-      stageY + stageH * 0.54,
-      540,
-      morph,
-      geneSeed,
-    );
-  }
+  if (!sdfShot) throw new Error('3D 暂不可用，请等模型加载后再试');
+  ctx.drawImage(sdfShot, W*.5 - sdfSize*.5, stageY + stageH*.52 - sdfSize*.5, sdfSize, sdfSize);
   ctx.restore();
 
   // Name & Morph headline block

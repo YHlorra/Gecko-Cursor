@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { buildShareQuery, getMorphById, type GeckoShareState } from '../gecko/morphs';
-import { buildGeckoBookmarklet } from '../gecko/bookmarklet';
+import { buildShareQuery, type GeckoShareState } from '../gecko/morphs';
 import { Check, Copy, ExternalLink } from '../ui/icons';
 
 export function Embed({pet}: {pet: GeckoShareState}) {
   const [message, setMessage] = useState('');
   const [fallback, setFallback] = useState('');
   const obs = new URL(buildShareQuery(pet, true), location.href).href;
-  const bookmark = buildGeckoBookmarklet(getMorphById(pet.morphId));
+  const petLink = new URL(buildShareQuery(pet), location.protocol === 'file:'
+    ? 'https://yhlorra.github.io/Gecko-Cursor/' : location.href).href;
   async function copy(url: string, label: string) {
     try {
       await navigator.clipboard.writeText(url);
@@ -19,9 +19,9 @@ export function Embed({pet}: {pet: GeckoShareState}) {
     }
   }
   return <div className="embed-options">
-    <h3>在其他网页上陪你</h3>
-    <p>复制书签代码，粘贴到新书签的网址栏。打开普通网页后点一下书签即可切换。</p>
-    <button className="secondary" onClick={() => copy(bookmark, '书签代码')}><Copy size={14}/>复制书签代码</button>
+    <h3>收藏这只守宫</h3>
+    <p>把同款链接存为书签，下次打开就能见到它。链接包含昵称和花纹编号。想跨窗口跟随，请使用桌面版。</p>
+    <button className="secondary" onClick={() => copy(petLink, '同款链接')}><Copy size={14}/>复制同款链接</button>
     <h3>OBS 透明图层</h3>
     <p>将链接添加为 OBS 浏览器来源。</p>
     <button className="secondary" onClick={() => copy(obs, 'OBS 链接')}><Copy size={14}/>复制 OBS 链接</button>

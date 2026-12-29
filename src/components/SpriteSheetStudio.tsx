@@ -1,3 +1,4 @@
+import { GeckoSdfEngine } from '../gecko/geckoSdfRenderer';
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Upload, RotateCcw } from '../ui/icons';
 import {
@@ -15,6 +16,7 @@ interface SpriteSheetStudioProps {
   onLoadCustomSprite: (asset: CustomSpriteAsset | null) => void;
   onJumpToSandbox: () => void;
   morphId: MorphId;
+  geneSeed: number;
 }
 
 export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
@@ -22,6 +24,7 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
   onLoadCustomSprite,
   onJumpToSandbox,
   morphId,
+  geneSeed,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -29,15 +32,37 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const morph = getMorphById(morphId);
 
+  const [status, setStatus] = useState<'loading'|'ready'|'unavailable'>('loading');
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
-    renderProceduralSpriteSheet(canvas, DEFAULT_SPRITE_MANIFEST, showGrid, morph);
-  }, [showGrid, morph]);
+    setStatus('loading');
+    let disposed = false;
+    let engine: GeckoSdfEngine | undefined;
+    const release = () => { engine?.dispose(); engine = undefined; };
+    const fail = () => {
+      if (disposed) return;
+      setStatus('unavailable');
+      release();
+    };
+    try {
+      engine = new GeckoSdfEngine(document.createElement('div'), state => {
+        if (disposed) return;
+        if (state !== 'ready' || !engine) { queueMicrotask(fail); return; }
+        void renderProceduralSpriteSheet(canvas, engine, morph, geneSeed, () => disposed || !engine)
+          .then(() => {
+            if (!disposed && engine) setStatus('ready');
+          }, fail).finally(release);
+      });
+    } catch { fail(); }
+    return () => { disposed = true; release(); };
+  }, [morph, geneSeed, attempt]);
 
   const handleExportPng = () => {
-    const offscreen = document.createElement('canvas');
-    renderProceduralSpriteSheet(offscreen, DEFAULT_SPRITE_MANIFEST, false, morph);
+    const offscreen = previewCanvasRef.current;
+    if (!offscreen || status !== 'ready') return;
     const link = document.createElement('a');
     link.download = `gecko_sheet_${morph.id}.png`;
     link.href = offscreen.toDataURL('image/png');
@@ -105,6 +130,7 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
             <button
               type="button"
               onClick={handleExportPng}
+              disabled={status !== 'ready'}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#E06414] hover:bg-[#C9520B] transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
@@ -180,7 +206,9 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
           </label>
         </div>
 
-        <div className="mt-5 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4] p-4 sm:p-5 overflow-x-auto">
+        {status === 'loading' && <p role="status" className="mt-4 text-sm">正在用 3D 模型生成动作帧…</p>}
+        {status === 'unavailable' && <button className="secondary mt-4" onClick={() => setAttempt(n => n + 1)}>3D 暂不可用 · 点此重试</button>}
+        <div hidden={status !== 'ready'} className="mt-5 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4] p-4 sm:p-5 overflow-x-auto">
           <div className="min-w-[640px] max-w-[820px] mx-auto grid grid-cols-[170px_1fr] gap-4 items-stretch">
             <div className="grid grid-rows-11">
               {SPRITE_ROW_ORDER.map((key, idx) => {
@@ -208,6 +236,8 @@ export const SpriteSheetStudio: React.FC<SpriteSheetStudioProps> = ({
               <canvas
                 ref={previewCanvasRef}
                 data-testid="sprite-sheet-canvas"
+                data-ready={status === 'ready'}
+                style={showGrid ? {backgroundImage: 'linear-gradient(to right,#b48c6447 1px,transparent 1px),linear-gradient(to bottom,#b48c6447 1px,transparent 1px)',backgroundSize:'calc(100% / 6) calc(100% / 11)'} : undefined}
                 className="w-full h-auto block"
               />
             </div>

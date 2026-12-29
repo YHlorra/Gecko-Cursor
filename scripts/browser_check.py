@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import struct
+import subprocess
 import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,6 +14,7 @@ from playwright.sync_api import sync_playwright
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--out', default='artifacts/qa')
 parser.add_argument('--quick', action='store_true')
+parser.add_argument('--native-frames', type=Path, help='Compare the real desktop hidden_gpu captures to WebGL')
 options = parser.parse_args()
 out = Path(options.out)
 out.mkdir(parents=True, exist_ok=True)
@@ -38,8 +40,14 @@ const glp=WebGL2RenderingContext.prototype;
 wrap(glp,'clear',function(fn,args){st.clear++;return fn.apply(this,args)});
 wrap(glp,'drawArrays',function(fn,args){st.drawn++;return fn.apply(this,args)});
 wrap(glp,'getUniformLocation',function(fn,args){const value=fn.apply(this,args);if(value)value._n=args[1];return value});
-wrap(glp,'uniform1f',function(fn,args){
-  if(args[0]?._n==='uSeed' && st.seeds.at(-1)!==args[1])st.seeds.push(args[1]);
+for (const name of ['fill','stroke','drawImage','fillRect']) {
+  wrap(CanvasRenderingContext2D.prototype,name,function(fn,args){
+    if(this.canvas.dataset.testid==='gecko-canvas') st.petVectorPaints = (st.petVectorPaints||0)+1;
+    return fn.apply(this,args);
+  });
+}
+wrap(glp,'uniform1fv',function(fn,args){
+  if(args[0]?._n==='uSeed' && st.seeds.at(-1)!==args[1][0])st.seeds.push(args[1][0]);
   return fn.apply(this,args);
 });
 new PerformanceObserver(l=>l.getEntries().forEach(e=>st.tasks.push(Math.round(e.duration)))).observe({entryTypes:['longtask']});
@@ -146,7 +154,11 @@ def open_page(browser, width, height, mini=False, bridge=False, fallback=False, 
     page.route('**/*',intercept)
     page.add_init_script(init + (mock if bridge else '') + ('window.noGL=true;' if fallback else ''))
     page.goto('https://gecko.test/'+query,wait_until='networkidle',timeout=60000)
-    wait_pose(page)
+    if fallback:
+        if 'mode=obs' not in query:
+            show(page,'[data-testid=pet-stage]', 'unavailable')
+    else:
+        wait_pose(page)
     return page
 
 def picture(page, kind, filename):
@@ -167,8 +179,10 @@ def check_lifecycle(page):
       return true;
     }""")
     assert details, "context loss extension not supported"
-    show(page,'[data-testid=pet-stage]','2d')
+    show(page,'[data-testid=pet-stage]','loading')
     page.wait_for_timeout(300)
+    assert exact(page,'生成领养证').is_disabled()
+    assert not page.evaluate('probe.petVectorPaints || 0')
     shot(page,'lost-context')
     page.evaluate("window._ext.restoreContext()")
     show(page,'[data-testid=pet-stage]','sdf')
@@ -223,17 +237,20 @@ def check_opening(browser):
     page.reload()
     page.wait_for_function("probe.waiting")
     exact(page,'摸摸').click()
-    show(page,'[data-testid=pet-stage]','2d')
     assert stage.get_attribute('data-gecko-behavior')=='happy'
-    assert not page.locator('.pet-preview').count()
+    assert stage.get_attribute('data-render-mode') == 'preview'
     exact(page,'超级雪花').click()
-    exact(page,'生成领养证').click()
-    picture(page,'card','early-card')
-    page.keyboard.press('Escape')
+    show(page,'[data-testid=pet-stage]','loading')
+    assert not page.locator('.pet-preview').count()
+    assert exact(page,'生成领养证').is_disabled() and exact(page,'透明贴纸').is_disabled()
+    assert page.evaluate('probe.drawn===0 && !probe.petVectorPaints')
     page.evaluate("window.hold=false")
     show(page,'[data-testid=pet-stage]','sdf')
     assert stage.get_attribute('data-gecko-morph')=='super_snow'
-    assert page.evaluate("probe.context===1 && !document.querySelector('.pet-preview')")
+    assert page.evaluate("probe.context===1 && !document.querySelector('.pet-preview') && !probe.petVectorPaints")
+    exact(page,'生成领养证').click()
+    picture(page,'card','early-card')
+    page.keyboard.press('Escape')
     page.close()
     print('cold preview, early gesture, morph, export, 3D handoff passed')
 
@@ -250,9 +267,8 @@ def demo(page):
     page.keyboard.press('Control+Shift+g')
     page.wait_for_function("""document.querySelector('[data-testid=desktop-stage]').dataset.cursorMode==='follow'""")
     page.keyboard.press('Control+Shift+g')
-    exact(page,'2D').click()
-    page.wait_for_function("""document.querySelector('[data-testid=desktop-stage]').dataset.renderMode==='2d'""")
-    exact(page,'3D').click()
+    assert not exact(page,'2D').count()
+    assert not page.evaluate('probe.petVectorPaints || 0')
     show(page,'[data-testid=desktop-stage]','sdf')
     def menu(text):
         exact(page,'打开托盘菜单').click()
@@ -277,6 +293,7 @@ def demo(page):
     exact(page,'精灵工坊').click()
     sheet = page.get_by_test_id('sprite-sheet-canvas')
     sheet.wait_for()
+    assert sheet.get_attribute('data-ready')=='true'
     assert sheet.evaluate("""canvas => {
       const ctx = canvas.getContext('2d');
       if (ctx.isContextLost?.() || canvas.width !== 768 || canvas.height !== 1408) return false;
@@ -334,12 +351,42 @@ def touch(page):
     assert stage.get_attribute('data-gecko-morph')!='dreamsicle'
     print('touch, recovery code and blind box passed',flush=True)
 
+def compare_native(browser, folder):
+    cases = json.loads(Path('scripts/poseCases.json').read_text(encoding='utf8'))
+    photos = {}
+    for case in cases:
+        name = case['behavior']
+        raw = (folder / ('native-' + name + '.png')).read_bytes()
+        photos[name] = 'data:image/png;base64,' + base64.b64encode(raw).decode()
+    script = subprocess.run(['bun', 'build', 'scripts/compare_renderers.ts', '--format=iife',
+                             '--target=browser', '--minify'], capture_output=True, check=True)
+    page = browser.new_page(viewport={'width':1024,'height':768}, device_scale_factor=1)
+    page.route('**/*', lambda route: route.abort())
+    try:
+        page.add_script_tag(content=script.stdout.decode('utf8'))
+        result = page.evaluate('photos=>window.compareRenderers(photos)', photos)
+    finally:
+        page.close()
+    for name,ext in [('samples','png'),('morphs','png'),('idle','webp')]:
+        encoded = result[name].split(',')[1]
+        (out/('parity-'+name+'.'+ext)).write_bytes(base64.b64decode(encoded))
+    scores = result['summary']
+    (out/'parity.json').write_text(json.dumps(scores,indent=2)+'\n',encoding='utf8')
+    assert len(scores) == 8 * 15
+    worst_outline = min(scores, key=lambda s: s['iou'])
+    worst_color = max(scores, key=lambda s: s['mae'])
+    print('120 real 3D frames. Min silhouette IoU:', worst_outline, 'max RGB MAE:', worst_color, flush=True)
+    # Allow hardware-specific interpolation, rasterisation and noise sampling.
+    assert worst_outline['iou'] >= .995 and worst_color['mae'] < 1
+
 errors=[]
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.getenv("CHROME") or None,headless=True,
         args=['--no-first-run','--disable-sync','--mute-audio','--disable-background-networking','--enable-unsafe-swiftshader'])
     try:
         print('Chrome', browser.version, flush=True)
+        if options.native_frames:
+            compare_native(browser, options.native_frames)
         check_brand(browser)
         if not options.quick:
             check_opening(browser)
@@ -401,8 +448,17 @@ with sync_playwright() as pw:
             p = open_page(browser,320,568,mini=True,fallback=True)
             assert not p.query_selector('[data-testid=gecko-sdf-canvas]')
             assert not p.query_selector('.pet-preview')
-            assert p.get_by_test_id('pet-stage').get_attribute('data-render-mode') == '2d'
+            assert p.get_by_test_id('pet-stage').get_attribute('data-render-mode') == 'unavailable'
             assert p.evaluate('document.body.scrollWidth<=innerWidth')
+            exact(p,'摸摸').click()
+            exact(p,'超级雪花').click()
+            assert exact(p,'生成领养证').is_disabled() and exact(p,'透明贴纸').is_disabled()
+            assert p.evaluate('probe.drawn===0 && !probe.petVectorPaints')
+            shot(p,'mini-no-gl')
+            p.evaluate('window.noGL=false')
+            exact(p,'3D 暂不可用 · 点此重试').click()
+            show(p,'[data-testid=pet-stage]','sdf')
+            assert exact(p,'透明贴纸').is_enabled()
             p.get_by_label('守宫昵称').fill('薄荷味的芝麻超级大汤圆呀')
             shot(p,'mini-small')
             exact(p,'生成领养证').click()
@@ -411,6 +467,7 @@ with sync_playwright() as pw:
             p.close()
             p = open_page(browser,1024,768,query='?mode=obs&seed=7345',fallback=True)
             assert p.get_by_test_id('obs-overlay-stage').count()==1
+            assert p.evaluate('probe.drawn===0 && !probe.petVectorPaints')
             shot(p,'obs')
             p.close()
             local = browser.new_page(viewport={"width":1366,"height":820}, accept_downloads=False)
