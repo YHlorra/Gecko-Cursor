@@ -373,6 +373,21 @@ fn private_layered_window() {
             assert!(blank.data().iter().all(|v| *v == 0));
             assert!(presenter.present(&window, PhysicalPosition::new(50, 60), &blank, 1.));
             assert_eq!(window.is_visible(), Some(false));
+            // Show the empty buffer only on the isolated desktop. Check
+            // native styles after each transition, independently of winit.
+            assert!(platform::show_overlay(&window));
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+            };
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let RawWindowHandle::Win32(handle) = window.window_handle().unwrap().as_raw() else {
+                panic!("Expected Win32")
+            };
+            let style = unsafe { GetWindowLongPtrW(handle.hwnd.get() as _, GWL_EXSTYLE) } as u32;
+            let expected = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            assert_eq!(style & (expected | WS_EX_APPWINDOW), expected);
+            window.set_visible(false);
         }
     })
     .join();

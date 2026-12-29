@@ -337,21 +337,32 @@ pub fn configure_click_through(window: &Window) -> bool {
             if let RawWindowHandle::Win32(win32) = handle.as_raw() {
                 unsafe {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED,
-                        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+                        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW,
+                        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
                     };
                     let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
                     let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                     let flags =
                         (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
                             as isize;
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | flags);
-                    return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & flags == flags;
+                    let mask = WS_EX_APPWINDOW as isize;
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex_style & !mask) | flags);
+                    return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & (flags | mask) == flags;
                 }
             }
         }
     }
     !cfg!(windows)
+}
+
+pub fn show_overlay(window: &Window) -> bool {
+    window.set_visible(true);
+    // Showing a winit window recomputes Windows extended styles. Apply the
+    // non-activating tool window bits after that transition as well.
+    #[cfg(windows)]
+    return configure_click_through(window);
+    #[cfg(not(windows))]
+    true
 }
 
 #[cfg(test)]

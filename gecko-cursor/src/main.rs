@@ -279,7 +279,7 @@ impl GeckoApp {
             return false;
         }
         if window.is_visible() == Some(false) {
-            window.set_visible(true);
+            return platform::show_overlay(window);
         }
         true
     }
