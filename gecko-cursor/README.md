@@ -1,58 +1,34 @@
-# 🦎 蜜橘守宫 Gecko Cursor
+# Gecko Cursor
 
-开源、超轻量的电脑桌面守宫光标应用——**下载双击直接运行，无需安装任何运行环境**。
+![Gecko Cursor](brand/tray.png) 一只跟着鼠标走的豹纹守宫。[打开网页版](https://yhlorra.github.io/Gecko-Cursor/) · [下载桌面版](https://github.com/YHlorra/Gecko-Cursor/releases/latest)
 
----
+## Windows
 
-## 直接下载使用
+在这个目录运行 `cargo build --release --locked`。本地生成的 `target/release/gecko-cursor.exe` 可以单独运行。对外分发的安装包以 [GitHub Releases](https://github.com/YHlorra/Gecko-Cursor/releases) 中实际列出的文件为准。
 
-前往右侧 **[Releases 页面](../../releases/latest)** 下载对应版本：
+- 直接启动后，程序会在首次跟踪到位置且成功绘制后尝试用小圆点代替 Windows 的常用系统光标。按 `Ctrl + Shift + G` 切换伴随模式。需要保留系统箭头时，启动时加 `--follow`。
+- 安装版在开始菜单提供「Gecko Cursor 伴随模式」和「恢复系统鼠标」。使用恢复入口前先退出正在运行的实例。
+- 在托盘中可以换品系、尺寸、描边、显隐和精灵图，也可以退出。隐藏、退出和捕获到异常时会尝试重新加载系统光标方案。强制结束进程不执行清理。若鼠标没有还原，退出其他实例后，用相同程序加 `--restore-cursor` 重新加载当前系统指针方案。
+- 程序监听鼠标和按键活动以驱动动作与快捷键。动作队列仅保留短时移动、点击、滚轮及敲击类型，不把输入内容写入文件或上传。
+- 从领养证恢复品系和花纹编号时，在程序旁创建 `adoption.txt`，只写一行编号，例如 `1-7345`。也可使用 `--adopt 1-7345`。编号不含昵称。网页版 3D 和桌面 2D 使用不同的绘制方式。
 
-| 系统 | 下载文件 | 使用方式 |
-| --- | --- | --- |
-| **Windows（免安装推荐）** | `GeckoCursor-Windows-Portable.exe` | 下载后直接双击，鼠标立刻变成小守宫（无黑框窗口） |
-| **Windows（安装版）** | `GeckoCursor-Windows-Setup.exe` | 双击安装，自动创建桌面快捷方式与卸载程序 |
-| **macOS** | `GeckoCursor-macOS.dmg` | 打开后将 `GeckoCursor.app` 拖入「应用程序」双击运行 |
+## macOS
 
-> **macOS 首次启动**：在 `系统设置 → 隐私与安全性 → 辅助功能 / 输入监控` 中勾选 `GeckoCursor` 即可跟随鼠标。
+保留原生鼠标，使用透明窗口呈现守宫。输入监听可能需要辅助功能与输入监控权限。若系统阻止打开，请用网页版。不要关闭系统安全保护。
 
----
+## 动作
 
-## 使用与还原
-
-- **`Ctrl + Shift + G`**：随时一键切回系统箭头 / 守宫光标。
-- **系统托盘右键**（Windows 右下角 / macOS 顶部菜单栏）：切换 8 种守宫品系、描边样式（无边 / 柔边 / 贴纸边）、尺寸或隐藏。
-- **安全还原**：点击托盘「退出并恢复系统鼠标」或程序关闭时，Windows 系统鼠标指针会自动 100% 恢复原样。
-
----
-
-## 交互一览
-
-| 操作 | 守宫反应 |
+| 操作 | 反应 |
 | --- | --- |
-| 移动 / 悬停链接 / 拖拽 / 等待 | 爬行 / 抬爪锁定 / 咬住拔河 / 追尾转圈 |
-| 键盘打字 | 前爪交替拍打，连续打字 1.5s 自动淡隐不挡字 |
-| 左键 / 右键 / 中键 / 滚轮 | 拍爪舔鼻 / 歪头 / 趴低抖尾尖 / 上下爬行 |
-| 轻晃 / 猛甩 / 静止 6.5s | 眯眼冒爱心 / 翻肚皮晕乎 / 卷尾休眠 |
+| 移动、悬停、拖动、等待 | 爬行、抬爪、拔河、追尾 |
+| 打字 | 前爪交替拍打，连续打字时淡出 |
+| 左键、右键、中键、滚轮 | 拍爪或舔鼻、歪头、趴低抖尾、爬行 |
+| 轻晃、猛甩、静止 6.5 秒 | 冒爱心、翻肚皮、休眠 |
 
----
+## 自定义精灵图
 
-<details>
-<summary>开发者说明：本地编译与自动发版</summary>
+把 `gecko_sheet.png` 和 `gecko_sheet.json` 放入可执行文件旁的 `sprites/`，清单示例见 [gecko_sheet.example.json](sprites/gecko_sheet.example.json)。程序优先使用有效的本地精灵图，可从托盘切回程序绘制。
 
-本项目使用纯 Rust 编写（`winit` + `softbuffer` + `tiny-skia`），编译产物仅约 2~3 MB，不依赖 WebView2 或额外运行库。
+## 开发
 
-```bash
-# 本地开发运行
-cargo run --release
-
-# 推送版本标签，GitHub Actions 自动构建 Windows (.exe / Setup) 与 macOS (.dmg)
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-</details>
-
-## 开源协议
-
-MIT License
+桌面采用 Rust、winit 和 tiny-skia。Windows 使用逐像素透明分层窗口，macOS 使用 Core Graphics。运行 `cargo test --locked` 验证行为和资源，桌面版许可证在 [Cargo.toml](Cargo.toml) 中声明为 MIT。

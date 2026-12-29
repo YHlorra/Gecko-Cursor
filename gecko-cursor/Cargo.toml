@@ -8,8 +8,6 @@ license = "MIT"
 [dependencies]
 # Borderless transparent click-through overlay window + low-power WaitUntil loop
 winit = "0.30"
-# Zero-GPU software presentation surface (avoids GPU driver memory & power overhead)
-softbuffer = "0.4"
 # SIMD-accelerated anti-aliased 2D vector drawing for the procedural leopard gecko
 tiny-skia = "0.11"
 # Global low-overhead mouse & keyboard listener (non-blocking)
@@ -21,12 +19,35 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "objc2", "CGImage", "CGColorSpace", "CGDataProvider"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+softbuffer = "0.4"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Security", "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+# Only used by examples/tray_symbols.rs to regenerate the small tray artwork.
+kubai-icons = "0.36.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_System_StationsAndDesktops",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 [profile.release]
 opt-level = "z"

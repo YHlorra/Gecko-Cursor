@@ -5,7 +5,9 @@
   <key>CFBundleName</key>
   <string>GeckoCursor</string>
   <key>CFBundleDisplayName</key>
-  <string>蜜橘守宫</string>
+  <string>Gecko Cursor</string>
+  <key>CFBundleIconFile</key>
+  <string>GeckoCursor.icns</string>
   <key>CFBundleIdentifier</key>
   <string>com.geckocursor.desktop</string>
   <key>CFBundleVersion</key>

@@ -210,13 +210,21 @@ impl GeckoBrain {
         }
     }
 
+    pub fn release_inputs(&mut self) {
+        self.left_held = false;
+        self.middle_held = false;
+        self.samples.clear();
+        self.reaction_lock_remaining = 0.0;
+        self.set_behavior(GeckoBehavior::Idle, 0.0);
+    }
+
     pub fn handle_input(&mut self, event: MouseInputEvent, now: Instant) {
         self.idle_seconds = 0.0;
 
         match event {
             MouseInputEvent::Move { x, y } => {
                 let dt = now
-                    .duration_since(self.last_move_instant)
+                    .saturating_duration_since(self.last_move_instant)
                     .as_secs_f64()
                     .clamp(0.004, 0.25);
                 let dx = x - self.cursor_x;
@@ -234,13 +242,18 @@ impl GeckoBrain {
                 }
 
                 if dist > 0.5 {
-                    self.samples.push(MotionSample { time: now, dx, speed });
+                    self.samples.push(MotionSample {
+                        time: now,
+                        dx,
+                        speed,
+                    });
                     self.prune_and_detect_shake(now);
                 }
 
                 // Detect click-and-drag tug-of-war across desktop windows
                 if self.left_held {
-                    let drag_dist = ((x - self.left_down_x).powi(2) + (y - self.left_down_y).powi(2)).sqrt();
+                    let drag_dist =
+                        ((x - self.left_down_x).powi(2) + (y - self.left_down_y).powi(2)).sqrt();
                     if drag_dist > 10.0 {
                         self.set_behavior(GeckoBehavior::DragTug, 0.0);
                         return;

@@ -1,4 +1,4 @@
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{IconMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,11 +60,30 @@ impl GeckoTray {
     pub fn new(has_sprite_sheet: bool) -> Result<Self, Box<dyn std::error::Error>> {
         let menu = Menu::new();
 
-        let item_cursor_mode =
-            MenuItem::new("切换：守宫光标 / 伴随模式 (Ctrl+Shift+G)", true, None);
-        let item_toggle = MenuItem::new("隐藏 / 显示守宫", true, None);
-        let item_morph = MenuItem::new("切换品系 (8 种)", true, None);
-        let item_rim = MenuItem::new("切换描边 (无边 / 柔边 / 贴纸边)", true, None);
+        let item_cursor_mode = IconMenuItem::new(
+            "切换：守宫光标 / 伴随模式 (Ctrl+Shift+G)",
+            true,
+            menu_icon(include_bytes!("../brand/cursor.png")),
+            None,
+        );
+        let item_toggle = IconMenuItem::new(
+            "隐藏 / 显示守宫",
+            true,
+            menu_icon(include_bytes!("../brand/eye.png")),
+            None,
+        );
+        let item_morph = IconMenuItem::new(
+            "切换品系 (8 种)",
+            true,
+            menu_icon(include_bytes!("../brand/dice.png")),
+            None,
+        );
+        let item_rim = IconMenuItem::new(
+            "切换描边 (无边 / 柔边 / 贴纸边)",
+            true,
+            menu_icon(include_bytes!("../brand/sticker.png")),
+            None,
+        );
         let item_small = MenuItem::new("尺寸：小 (96 px)", true, None);
         let item_medium = MenuItem::new("尺寸：中 (128 px)", true, None);
         let item_large = MenuItem::new("尺寸：大 (168 px)", true, None);
@@ -93,10 +112,11 @@ impl GeckoTray {
         menu.append(&PredefinedMenuItem::separator())?;
         menu.append(&item_quit)?;
 
-        let icon = build_tangerine_tray_icon()?;
+        let data = image::load_from_memory(include_bytes!("../brand/tray.png"))?.into_rgba8();
+        let icon = Icon::from_rgba(data.into_raw(), 32, 32)?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("蜜橘守宫 · 守宫光标 (Ctrl+Shift+G 还原)")
+            .with_tooltip("Gecko Cursor · 守宫光标 (Ctrl+Shift+G 还原)")
             .with_icon(icon)
             .build()?;
 
@@ -119,42 +139,15 @@ impl GeckoTray {
         self.ids.clone()
     }
 
-    pub fn update_tooltip(&self, morph_name: &str, mode_label: &str, rim_label: &str) {
+    pub fn update_tooltip(&self, morph_name: &str, mode_label: &str, rim_label: &str, code: &str) {
         let _ = self.tray.set_tooltip(Some(format!(
-            "蜜橘守宫 · {morph_name} · {mode_label} · {rim_label}"
+            "Gecko Cursor · {code} · {morph_name} · {mode_label} · {rim_label}"
         )));
     }
 }
 
-/// Generates a crisp 32x32 warm tangerine gecko head icon in memory (no external .ico needed).
-fn build_tangerine_tray_icon() -> Result<Icon, Box<dyn std::error::Error>> {
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let fx = x as f32 - 16.0;
-            let fy = y as f32 - 16.0;
-            let dist = ((fx * fx) / 150.0 + (fy * fy) / 170.0).sqrt();
-            let idx = (y * size + x) * 4;
-            if dist <= 1.0 {
-                let left_eye = ((fx + 5.2).powi(2) + (fy + 2.5).powi(2)).sqrt();
-                let right_eye = ((fx - 5.2).powi(2) + (fy + 2.5).powi(2)).sqrt();
-                if left_eye < 2.7 || right_eye < 2.7 {
-                    let is_glint = ((fx + 6.0).powi(2) + (fy + 3.4).powi(2)).sqrt() < 1.0
-                        || ((fx - 4.4).powi(2) + (fy + 3.4).powi(2)).sqrt() < 1.0;
-                    if is_glint {
-                        rgba[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
-                    } else {
-                        rgba[idx..idx + 4].copy_from_slice(&[34, 24, 18, 255]);
-                    }
-                } else if dist > 0.88 {
-                    rgba[idx..idx + 4].copy_from_slice(&[178, 72, 18, 255]);
-                } else {
-                    let g = (176.0 - fy * 1.9).clamp(115.0, 210.0) as u8;
-                    rgba[idx..idx + 4].copy_from_slice(&[255, g, 42, 255]);
-                }
-            }
-        }
-    }
-    Ok(Icon::from_rgba(rgba, size as u32, size as u32)?)
+fn menu_icon(png: &[u8]) -> Option<tray_icon::menu::Icon> {
+    let data = image::load_from_memory(png).ok()?.into_rgba8();
+    let (width, height) = data.dimensions();
+    tray_icon::menu::Icon::from_rgba(data.into_raw(), width, height).ok()
 }

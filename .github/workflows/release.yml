@@ -1,0 +1,112 @@
+name: Build desktop downloads
+
+# Package a chosen ref. Publishing stays a separate, explicit release step.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: gecko-cursor
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test and build Windows x64
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release
+      - name: Package portable executable and per-user installer
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          New-Item -ItemType Directory -Path stage/sprites,downloads | Out-Null
+          Copy-Item -LiteralPath target/release/gecko-cursor.exe -Destination stage/GeckoCursor.exe
+          Copy-Item -LiteralPath target/release/gecko-cursor.exe -Destination downloads/GeckoCursor-Windows-Portable.exe
+          Copy-Item -LiteralPath sprites/gecko_sheet.example.json -Destination stage/sprites/
+          Copy-Item -LiteralPath README.md,../THIRD_PARTY_NOTICES.txt,packaging/windows/installer.nsi,brand/GeckoCursor.ico -Destination stage/
+          & $compiler /INPUTCHARSET UTF8 stage/installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath stage/GeckoCursor-Windows-Setup.exe -Destination downloads/
+      - name: Verify installed files on the disposable runner without starting the pet
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'GeckoCursor'
+          if (Test-Path -LiteralPath $installed) { throw 'Expected a clean runner' }
+          $p = Start-Process -FilePath (Resolve-Path 'downloads/GeckoCursor-Windows-Setup.exe').Path -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          $desktop = (Get-FileHash -LiteralPath "$installed\GeckoCursor.exe").Hash
+          if ($desktop -ne (Get-FileHash -LiteralPath stage/GeckoCursor.exe).Hash) { throw 'Installed executable mismatch' }
+          foreach ($name in @('Uninstall.exe','README.md','THIRD_PARTY_NOTICES.txt','sprites\gecko_sheet.example.json')) {
+            if (!(Test-Path -LiteralPath (Join-Path $installed $name))) { throw "Missing $name" }
+          }
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'GeckoCursor'
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($name in @('Gecko Cursor 伴随模式','恢复系统鼠标')) {
+            $link = $shell.CreateShortcut((Join-Path $menu "$name.lnk"))
+            $arg = if ($name -eq '恢复系统鼠标') { '--restore-cursor' } else { '--follow' }
+            if ($link.Arguments -ne $arg) { throw "Bad shortcut $name" }
+          }
+          Get-FileHash -Path downloads/*.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: gecko-cursor/downloads/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test and build Apple Silicon and Intel
+        run: |
+          rustc --version
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo test --locked
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Package and verify the universal app
+        run: |
+          app="dmg_root/Gecko Cursor.app/Contents"
+          mkdir -p "$app/MacOS/sprites" "$app/Resources"
+          cp brand/GeckoCursor.icns ../THIRD_PARTY_NOTICES.txt "$app/Resources/"
+          cp packaging/macos/Info.plist "$app/"
+          plutil -lint "$app/Info.plist"
+          cp sprites/gecko_sheet.example.json "$app/MacOS/sprites/"
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/gecko-cursor -output "$app/MacOS/GeckoCursor"
+          chmod 755 "$app/MacOS/GeckoCursor"
+          ln -s /Applications dmg_root/Applications
+          hdiutil create -volname "Gecko Cursor" -srcfolder dmg_root -format UDZO GeckoCursor-macOS.dmg
+          hdiutil verify GeckoCursor-macOS.dmg
+          mount="$RUNNER_TEMP/gecko-mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" GeckoCursor-macOS.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          binary="$mount/Gecko Cursor.app/Contents/MacOS/GeckoCursor"
+          test -x "$binary"
+          lipo -verify_arch arm64 x86_64 "$binary"
+          lipo -info "$binary"
+          shasum -a 256 GeckoCursor-macOS.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-release
+          path: gecko-cursor/GeckoCursor-macOS.dmg
+          if-no-files-found: error
+          retention-days: 7

@@ -42,15 +42,45 @@ impl SpriteSheet {
             return None;
         }
 
+        if fs::metadata(&json_path).ok()?.len() > 64 * 1024 {
+            return None;
+        }
         let raw_json = fs::read_to_string(&json_path).ok()?;
         let manifest: SpriteManifest = serde_json::from_str(&raw_json).ok()?;
-        let atlas = image::open(&png_path).ok()?.to_rgba8();
+        let mut reader = image::ImageReader::open(&png_path).ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(64 * 1024 * 1024);
+        reader.limits(limits);
+        let decoder = reader.into_decoder().ok()?;
+        let (width, height) = image::ImageDecoder::dimensions(&decoder);
+        if width.checked_mul(height)? > 16 * 1024 * 1024 {
+            return None;
+        }
+        let atlas = image::DynamicImage::from_decoder(decoder)
+            .ok()?
+            .into_rgba8();
 
         let fw = manifest.frame_width;
         let fh = manifest.frame_height;
+        if fw == 0 || fh == 0 {
+            return None;
+        }
+        let mut remaining_pixels = 16 * 1024 * 1024u32;
         let mut animations = HashMap::new();
 
         for (key, spec) in manifest.animations {
+            if spec.frames == 0
+                || spec.frames > atlas.width() / fw
+                || spec.row >= atlas.height() / fh
+                || !spec.fps.is_finite()
+                || spec.fps <= 0.0
+            {
+                return None;
+            }
+            remaining_pixels =
+                remaining_pixels.checked_sub(fw.checked_mul(fh)?.checked_mul(spec.frames)?)?;
             let mut frames = Vec::with_capacity(spec.frames as usize);
             for f in 0..spec.frames {
                 let src_x = f * fw;
@@ -86,6 +116,9 @@ impl SpriteSheet {
             }
         }
 
+        if animations.is_empty() {
+            return None;
+        }
         Some(Self {
             frame_width: fw,
             frame_height: fh,

@@ -4,14 +4,17 @@
 Unicode True
 !include "MUI2.nsh"
 
-Name "蜜橘守宫 Gecko Cursor"
+Name "Gecko Cursor"
 OutFile "GeckoCursor-Windows-Setup.exe"
 InstallDir "$LOCALAPPDATA\GeckoCursor"
 RequestExecutionLevel user
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "GeckoCursor.ico"
+!define MUI_UNICON "GeckoCursor.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\GeckoCursor.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动蜜橘守宫（替换鼠标光标）"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 Gecko Cursor（替换鼠标光标）"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -28,18 +31,31 @@ Section "Main"
   SetOutPath "$INSTDIR"
   File "GeckoCursor.exe"
   File "README.md"
+  File "THIRD_PARTY_NOTICES.txt"
   SetOutPath "$INSTDIR\sprites"
   File "sprites\gecko_sheet.example.json"
 
   CreateDirectory "$SMPROGRAMS\GeckoCursor"
-  CreateShortcut "$SMPROGRAMS\GeckoCursor\蜜橘守宫.lnk" "$INSTDIR\GeckoCursor.exe"
-  CreateShortcut "$DESKTOP\蜜橘守宫.lnk" "$INSTDIR\GeckoCursor.exe"
+  CreateShortcut "$SMPROGRAMS\GeckoCursor\Gecko Cursor.lnk" "$INSTDIR\GeckoCursor.exe"
+  CreateShortcut "$SMPROGRAMS\GeckoCursor\Gecko Cursor 伴随模式.lnk" "$INSTDIR\GeckoCursor.exe" "--follow"
+  CreateShortcut "$SMPROGRAMS\GeckoCursor\恢复系统鼠标.lnk" "$INSTDIR\GeckoCursor.exe" "--restore-cursor"
+  CreateShortcut "$DESKTOP\Gecko Cursor.lnk" "$INSTDIR\GeckoCursor.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\GeckoCursor\卸载蜜橘守宫.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\GeckoCursor\卸载 Gecko Cursor.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
-  Delete "$DESKTOP\蜜橘守宫.lnk"
-  RMDir /r "$SMPROGRAMS\GeckoCursor"
-  RMDir /r "$INSTDIR"
+  Delete "$DESKTOP\Gecko Cursor.lnk"
+  Delete "$SMPROGRAMS\GeckoCursor\Gecko Cursor.lnk"
+  Delete "$SMPROGRAMS\GeckoCursor\Gecko Cursor 伴随模式.lnk"
+  Delete "$SMPROGRAMS\GeckoCursor\恢复系统鼠标.lnk"
+  Delete "$SMPROGRAMS\GeckoCursor\卸载 Gecko Cursor.lnk"
+  RMDir "$SMPROGRAMS\GeckoCursor"
+  Delete "$INSTDIR\GeckoCursor.exe"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
+  Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\sprites\gecko_sheet.example.json"
+  RMDir "$INSTDIR\sprites"
+  RMDir "$INSTDIR"
 SectionEnd

@@ -4,10 +4,14 @@
 use crate::state::GeckoBehavior;
 
 /// Parameterized 3px precision pinpoint dot that replaces the default OS arrow on Windows.
+#[cfg(windows)]
 pub const HOTSPOT_DOT_PX: u32 = 3;
+#[cfg(windows)]
 pub const HOTSPOT_HALO_PX: u32 = 1;
 /// Warm amber center (#D95B0E) + crisp warm ivory halo (#FCFBF8).
+#[cfg(windows)]
 pub const HOTSPOT_COLOR_RGBA: [u8; 4] = [217, 91, 14, 255];
+#[cfg(windows)]
 pub const HOTSPOT_HALO_RGBA: [u8; 4] = [252, 251, 248, 235];
 
 /// Selectable silhouette border style (adjustable from system tray).

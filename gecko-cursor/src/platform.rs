@@ -3,65 +3,82 @@ use std::time::{Duration, Instant};
 use winit::dpi::PhysicalPosition;
 use winit::window::Window;
 
+/// Keep a second copy from competing for the six system cursor slots.
+#[cfg(windows)]
+pub fn single_instance() -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
+    let name: Vec<_> = "Local\\GeckoCursor.Desktop.v1\0".encode_utf16().collect();
+    unsafe {
+        let raw = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if raw.is_null() {
+            return None;
+        }
+        let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+        let handle = OwnedHandle::from_raw_handle(raw);
+        (!existing).then_some(handle)
+    }
+}
+
 /// High-level OS cursor intent detected from the active system cursor shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorIntent {
     Default,
     Pointer,
+    #[cfg_attr(not(windows), allow(dead_code))] // Native text cursor detection is Windows-only.
     Text,
     Wait,
     Grab,
 }
 
-/// Restores default OS system cursors unconditionally (safe to call from panic hooks & Drop).
-pub fn restore_system_cursors_safe() {
-    #[cfg(target_os = "windows")]
+// The normal exit path must leave the OS alone when this process never replaced a cursor.
+use std::sync::atomic::{AtomicBool, Ordering};
+static REPLACED: AtomicBool = AtomicBool::new(false);
+
+pub fn restore_cursor_scheme() {
+    #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_SETCURSORS};
-        let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
+        let ok = SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
+        if ok != 0 {
+            REPLACED.store(false, Ordering::Release);
+        }
     }
 }
 
-/// RAII guard for safe OS system cursor replacement.
-/// On Windows, replaces standard system cursors with a subtle 3px amber pinpoint dot so the gecko's
-/// snout acts as the cursor directly, and ALWAYS restores native cursors on disable, exit, or panic.
+pub fn restore_system_cursors_safe() {
+    if REPLACED.load(Ordering::Acquire) {
+        restore_cursor_scheme();
+    }
+}
+
+#[derive(Default)]
 pub struct SystemCursorGuard {
-    replaced: bool,
-}
-
-impl Default for SystemCursorGuard {
-    fn default() -> Self {
-        Self { replaced: false }
-    }
+    enabled: bool,
 }
 
 impl SystemCursorGuard {
     pub fn set_enabled(&mut self, enable: bool) {
-        if enable == self.replaced {
+        if self.enabled == enable {
             return;
         }
-        if enable {
-            #[cfg(target_os = "windows")]
-            {
-                if apply_windows_pinpoint_cursors() {
-                    self.replaced = true;
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                // macOS & Linux keep the native OS arrow visible for OS security compliance
-                self.replaced = false;
-            }
-        } else {
+        if !enable {
             self.restore();
+            return;
+        }
+        self.enabled = true;
+        #[cfg(windows)]
+        if !apply_windows_pinpoint_cursors() {
+            // A partially installed scheme is worse than keeping the original pointer.
+            restore_system_cursors_safe();
         }
     }
-
     pub fn restore(&mut self) {
-        if self.replaced {
-            restore_system_cursors_safe();
-            self.replaced = false;
-        }
+        self.enabled = false;
+        restore_system_cursors_safe();
     }
 }
 
@@ -88,8 +105,8 @@ fn apply_windows_pinpoint_cursors() -> bool {
     let halo_r = dot_r + HOTSPOT_HALO_PX as f32;
 
     // Build 32x32 BGRA color bitmap + monochrome AND mask (0 = opaque pixel, 1 = transparent).
-    let mut bgra = vec![0u8; SIZE * SIZE * 4];
-    let mut and_mask = vec![0xFFu8; (SIZE / 8) * SIZE];
+    let mut bgra = [0u8; SIZE * SIZE * 4];
+    let mut and_mask = [0xFFu8; (SIZE / 8) * SIZE];
 
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -133,10 +150,10 @@ fn apply_windows_pinpoint_cursors() -> bool {
         );
         if hbm_color.is_null() || hbm_mask.is_null() {
             if !hbm_color.is_null() {
-                DeleteObject(hbm_color as *mut c_void);
+                DeleteObject(hbm_color);
             }
             if !hbm_mask.is_null() {
-                DeleteObject(hbm_mask as *mut c_void);
+                DeleteObject(hbm_mask);
             }
             return false;
         }
@@ -149,8 +166,8 @@ fn apply_windows_pinpoint_cursors() -> bool {
             hbmColor: hbm_color,
         };
         let template_cursor = CreateIconIndirect(&icon_info);
-        DeleteObject(hbm_color as *mut c_void);
-        DeleteObject(hbm_mask as *mut c_void);
+        DeleteObject(hbm_color);
+        DeleteObject(hbm_mask);
 
         if template_cursor.is_null() {
             return false;
@@ -165,16 +182,17 @@ fn apply_windows_pinpoint_cursors() -> bool {
             OCR_SIZEALL,
         ];
 
-        let mut applied_any = false;
+        let mut applied = 0;
         for id in targets {
             // SetSystemCursor consumes/destroys the handle it receives, so clone per cursor slot.
             let cloned = CopyIcon(template_cursor);
             if !cloned.is_null() && SetSystemCursor(cloned, id) != 0 {
-                applied_any = true;
+                applied += 1;
+                REPLACED.store(true, Ordering::Release);
             }
         }
         DestroyIcon(template_cursor);
-        applied_any
+        applied == targets.len()
     }
 }
 
@@ -283,113 +301,33 @@ impl OsCursorPoller {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct CachedMonitor {
-    phys_x: i32,
-    phys_y: i32,
-    phys_w: u32,
-    phys_h: u32,
+/// rdev reports physical desktop coordinates on Windows. Do not rescale display
+/// origins or clamp the overlay: both displace the hotspot at monitor boundaries.
+pub fn overlay_position(
+    x: f64,
+    y: f64,
+    size: winit::dpi::PhysicalSize<u32>,
     scale: f64,
-    logical_x: f64,
-    logical_y: f64,
-    logical_w: f64,
-    logical_h: f64,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        (x * scale).round() as i32 - (size.width / 2) as i32,
+        (y * scale).round() as i32 - (size.height / 2) as i32,
+    )
 }
 
-/// Caches OS monitor geometry so we never re-enumerate Win32/Cocoa displays at 60Hz.
-/// Automatically refreshes on `invalidate()` (e.g. `ScaleFactorChanged`) or lazily every 5 seconds.
-pub struct MonitorCache {
-    monitors: Vec<CachedMonitor>,
-    last_refresh: Option<Instant>,
-}
-
-impl Default for MonitorCache {
-    fn default() -> Self {
-        Self {
-            monitors: Vec::new(),
-            last_refresh: None,
-        }
-    }
-}
-
-impl MonitorCache {
-    const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-
-    pub fn invalidate(&mut self) {
-        self.last_refresh = None;
-    }
-
-    fn ensure_fresh(&mut self, window: &Window) {
-        let now = Instant::now();
-        let stale = match self.last_refresh {
-            None => true,
-            Some(ts) => now.duration_since(ts) >= Self::REFRESH_INTERVAL,
-        };
-        if !stale && !self.monitors.is_empty() {
-            return;
-        }
-
-        self.monitors.clear();
-        for m in window.available_monitors() {
-            let pos = m.position();
-            let size = m.size();
-            let scale = m.scale_factor().max(0.5);
-            self.monitors.push(CachedMonitor {
-                phys_x: pos.x,
-                phys_y: pos.y,
-                phys_w: size.width,
-                phys_h: size.height,
-                scale,
-                logical_x: pos.x as f64 / scale,
-                logical_y: pos.y as f64 / scale,
-                logical_w: size.width as f64 / scale,
-                logical_h: size.height as f64 / scale,
-            });
-        }
-        self.last_refresh = Some(now);
-    }
-
-    /// Multi-monitor & per-monitor HiDPI safe window positioning using cached monitor rects.
-    pub fn position_overlay_for_cursor(
-        &mut self,
-        window: &Window,
-        pet_logical_x: f64,
-        pet_logical_y: f64,
-        logical_size: u32,
-    ) {
-        self.ensure_fresh(window);
-
-        let active_monitor = self.monitors.iter().find(|m| {
-            pet_logical_x >= m.logical_x
-                && pet_logical_x <= m.logical_x + m.logical_w
-                && pet_logical_y >= m.logical_y
-                && pet_logical_y <= m.logical_y + m.logical_h
-        });
-
-        let scale = active_monitor
-            .map(|m| m.scale)
-            .unwrap_or_else(|| window.scale_factor());
-
-        let phys_size = (logical_size as f64 * scale).round() as i32;
-        let mut phys_x = (pet_logical_x * scale).round() as i32 - phys_size / 2;
-        let mut phys_y = (pet_logical_y * scale).round() as i32 - phys_size / 2;
-
-        if let Some(mon) = active_monitor {
-            let min_x = mon.phys_x;
-            let min_y = mon.phys_y;
-            let max_x = mon.phys_x + (mon.phys_w as i32) - phys_size;
-            let max_y = mon.phys_y + (mon.phys_h as i32) - phys_size;
-            phys_x = phys_x.clamp(min_x, max_x.max(min_x));
-            phys_y = phys_y.clamp(min_y, max_y.max(min_y));
-        }
-
-        window.set_outer_position(PhysicalPosition::new(phys_x, phys_y));
+pub fn input_scale(window: &Window) -> f64 {
+    if cfg!(target_os = "macos") {
+        window.scale_factor()
+    } else {
+        1.0
     }
 }
 
 /// Applies OS-level click-through and non-activating overlay flags.
-pub fn configure_click_through(window: &Window) {
-    let _ = window.set_cursor_hittest(false);
+pub fn configure_click_through(window: &Window) -> bool {
+    if window.set_cursor_hittest(false).is_err() {
+        return false;
+    }
     window.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
 
     #[cfg(target_os = "windows")]
@@ -404,13 +342,31 @@ pub fn configure_click_through(window: &Window) {
                     };
                     let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
                     let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let flags = (WS_EX_LAYERED
-                        | WS_EX_TRANSPARENT
-                        | WS_EX_TOOLWINDOW
-                        | WS_EX_NOACTIVATE) as isize;
+                    let flags =
+                        (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                            as isize;
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | flags);
+                    return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & flags == flags;
                 }
             }
         }
+    }
+    !cfg!(windows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn handles_negative_screen_origins_and_retina_points() {
+        let size = winit::dpi::PhysicalSize::new(192, 192);
+        assert_eq!(
+            overlay_position(-1900., 10., size, 1.),
+            PhysicalPosition::new(-1996, -86)
+        );
+        assert_eq!(
+            overlay_position(140., 90., size, 2.),
+            PhysicalPosition::new(184, 84)
+        );
     }
 }

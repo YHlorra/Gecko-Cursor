@@ -24,7 +24,8 @@ impl SpringChannel {
         let steps = ((dt * 240.0).ceil() as u32).max(1);
         let h = dt / (steps as f32);
         for _ in 0..steps {
-            self.v = (self.v + omega * omega * h * (goal - self.x)) / (1.0 + 2.0 * zeta * omega * h);
+            self.v =
+                (self.v + omega * omega * h * (goal - self.x)) / (1.0 + 2.0 * zeta * omega * h);
             self.x += self.v * h;
         }
         self.x
@@ -39,12 +40,10 @@ pub struct GeckoPose {
     pub leg_swing: [f32; 4],
     pub leg_lift: [f32; 4],
     pub body_width_scale: f32,
-    pub body_length_scale: f32,
     pub eye_look: Vec2,
     pub tongue_out: f32,
     pub tongue_curl: f32,
     pub paw_tap_reach: f32,
-    pub belly_up: bool,
     pub belly_roll: f32,
     pub sleeping: bool,
     pub happy_amount: f32,
@@ -176,8 +175,18 @@ impl GeckoMotionRig {
             (-brain.turn_rate * 0.16).clamp(-1.0, 1.0)
         };
         let turn_bend = self.turn_bend.step(target_turn_bend, 12.0, 0.6, dt);
-        let sleep_curl = self.sleep_curl.step(if b == GeckoBehavior::Sleep { 1.0 } else { 0.0 }, 7.5, 0.72, dt);
-        let belly_roll = self.belly_roll.step(if b == GeckoBehavior::Dizzy { 1.0 } else { 0.0 }, 11.5, 0.56, dt);
+        let sleep_curl = self.sleep_curl.step(
+            if b == GeckoBehavior::Sleep { 1.0 } else { 0.0 },
+            7.5,
+            0.72,
+            dt,
+        );
+        let belly_roll = self.belly_roll.step(
+            if b == GeckoBehavior::Dizzy { 1.0 } else { 0.0 },
+            11.5,
+            0.56,
+            dt,
+        );
 
         let target_wave_amp = match b {
             GeckoBehavior::Crawl => 5.8 * (brain.move_speed / 220.0).clamp(0.55, 1.45),
@@ -190,9 +199,12 @@ impl GeckoMotionRig {
             _ => 0.65,
         };
         let wave_amp = self.wave_amp.step(target_wave_amp, 11.0, 0.72, dt);
-        let idle_weight = self
-            .idle_weight
-            .step(if b == GeckoBehavior::Idle { 1.0 } else { 0.0 }, 10.0, 0.75, dt);
+        let idle_weight = self.idle_weight.step(
+            if b == GeckoBehavior::Idle { 1.0 } else { 0.0 },
+            10.0,
+            0.75,
+            dt,
+        );
 
         let mut spine = [Vec2::default(); 5];
         for (i, node) in spine.iter_mut().enumerate() {
@@ -258,13 +270,16 @@ impl GeckoMotionRig {
                     let turn_whip = -turn_bend * (0.26 + 0.16 * u);
                     let speed_norm = if b == GeckoBehavior::Crawl {
                         (brain.move_speed / 200.0).min(1.5)
-                    } else if matches!(b, GeckoBehavior::ScrollClimbUp | GeckoBehavior::ScrollClimbDown) {
+                    } else if matches!(
+                        b,
+                        GeckoBehavior::ScrollClimbUp | GeckoBehavior::ScrollClimbDown
+                    ) {
                         1.1
                     } else {
                         0.18
                     };
-                    let crawl_sway =
-                        (phase - 2.9 - (i as f32) * 0.85).sin() * (0.25 * speed_norm * (0.7 + 0.6 * u));
+                    let crawl_sway = (phase - 2.9 - (i as f32) * 0.85).sin()
+                        * (0.25 * speed_norm * (0.7 + 0.6 * u));
                     idle_curve + turn_whip + crawl_sway
                 }
             };
@@ -370,11 +385,15 @@ impl GeckoMotionRig {
         let mut leg_lift = [0.0_f32; 4];
         for i in 0..4 {
             leg_swing[i] = self.leg_swing[i].step(target_swings[i], 22.0, 0.85, dt);
-            leg_lift[i] = self.leg_lift[i].step(target_lifts[i], 24.0, 0.9, dt).max(0.0);
+            leg_lift[i] = self.leg_lift[i]
+                .step(target_lifts[i], 24.0, 0.9, dt)
+                .max(0.0);
         }
 
         let raw_paw = if b == GeckoBehavior::LeftClickPaw {
-            ((st.min(0.56) / 0.56) * std::f32::consts::PI).sin().max(0.0)
+            ((st.min(0.56) / 0.56) * std::f32::consts::PI)
+                .sin()
+                .max(0.0)
         } else if b == GeckoBehavior::HoverPointer {
             0.48
         } else {
@@ -433,15 +452,17 @@ impl GeckoMotionRig {
             leg_swing,
             leg_lift,
             body_width_scale,
-            body_length_scale,
             eye_look,
             tongue_out,
             tongue_curl,
             paw_tap_reach,
-            belly_up: b == GeckoBehavior::Dizzy,
             belly_roll,
             sleeping: b == GeckoBehavior::Sleep,
-            happy_amount: if b == GeckoBehavior::HappyWiggle { 1.0 } else { 0.0 },
+            happy_amount: if b == GeckoBehavior::HappyWiggle {
+                1.0
+            } else {
+                0.0
+            },
             dizzy_phase: resolve_dizzy_eye_phase(b, st),
             blink_closed,
             global_rotation,

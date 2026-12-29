@@ -208,3 +208,33 @@ pub fn mix_color(a: Color, b: Color, t: f32) -> Color {
     )
     .unwrap_or(a)
 }
+
+/// Version 1 adoption codes match the eight stable ids in src/gecko/morphs.ts.
+pub fn adoption(code: &str) -> Option<(MorphId, u16)> {
+    let code = code.trim();
+    let (morph, seed) = code.split_once('-')?;
+    if morph.len() != 1 || seed.len() != 4 || !seed.bytes().all(|n| n.is_ascii_digit()) {
+        return None;
+    }
+    let index = morph.parse::<usize>().ok()?.checked_sub(1)?;
+    let seed = seed.parse::<u16>().ok()?;
+    if seed == 0 {
+        return None;
+    }
+    Some((*MorphId::ALL.get(index)?, seed))
+}
+
+pub fn adoption_code(morph: MorphId, seed: u16) -> String {
+    let index = MorphId::ALL.iter().position(|&id| id == morph).unwrap() + 1;
+    format!("{index}-{seed:04}")
+}
+
+#[test]
+fn code_roundtrip() {
+    for id in MorphId::ALL {
+        assert_eq!(adoption(&adoption_code(id, 7345)), Some((id, 7345)));
+    }
+    for code in ["9-1000", "0-1234", "1-0000", "1-+111", "1-1", "6-99999"] {
+        assert_eq!(adoption(code), None);
+    }
+}

@@ -10,3 +10,6 @@ coverage/
 .pw-shots/
 .aistudio/
 public/assets/aistudio/
+.work/
+/gecko-cursor/target/
+/artifacts/
