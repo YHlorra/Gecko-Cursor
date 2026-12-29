@@ -1,0 +1,17 @@
+{
+  "frame_width": 128,
+  "frame_height": 128,
+  "animations": {
+    "idle": { "row": 0, "frames": 4, "fps": 5 },
+    "crawl": { "row": 1, "frames": 6, "fps": 12 },
+    "paw_tap": { "row": 2, "frames": 4, "fps": 10 },
+    "tongue_lick": { "row": 3, "frames": 4, "fps": 10 },
+    "head_tilt": { "row": 4, "frames": 4, "fps": 6 },
+    "crouch": { "row": 5, "frames": 4, "fps": 12 },
+    "climb_up": { "row": 6, "frames": 6, "fps": 12 },
+    "climb_down": { "row": 7, "frames": 6, "fps": 12 },
+    "happy": { "row": 8, "frames": 4, "fps": 8 },
+    "dizzy": { "row": 9, "frames": 4, "fps": 10 },
+    "sleep": { "row": 10, "frames": 4, "fps": 3 }
+  }
+}

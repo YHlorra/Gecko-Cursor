@@ -1,0 +1,36 @@
+[package]
+name = "gecko-cursor"
+version = "0.2.0"
+edition = "2021"
+description = "Lightweight native desktop Leopard Gecko cursor pet with safe OS cursor replacement"
+license = "MIT"
+
+[dependencies]
+# Borderless transparent click-through overlay window + low-power WaitUntil loop
+winit = "0.30"
+# Zero-GPU software presentation surface (avoids GPU driver memory & power overhead)
+softbuffer = "0.4"
+# SIMD-accelerated anti-aliased 2D vector drawing for the procedural leopard gecko
+tiny-skia = "0.11"
+# Global low-overhead mouse & keyboard listener (non-blocking)
+rdev = "0.5"
+# Native system tray icon & context menu (Windows / macOS / Linux)
+tray-icon = "0.19"
+# External PNG Sprite Sheet loader (minimal features for fast build & tiny binary)
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
